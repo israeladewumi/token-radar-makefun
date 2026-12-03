@@ -200,6 +200,7 @@ export interface RadarRow {
   hold_days: number;
   risks: string[];
   farm_steps: string[];
+  plan_steps: { text: string; cost: string; time: string }[];
 }
 
 /** A launched peer: its token already trades, so the market's own multiple anchors the model. */
@@ -500,6 +501,7 @@ export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: n
     hold_days: s.plan.holdDays,
     risks: s.plan.risks,
     farm_steps: s.plan.steps,
+    plan_steps: s.plan.stepDetails,
   }));
   return { board, rows };
 }
