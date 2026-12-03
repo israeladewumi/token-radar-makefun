@@ -246,13 +246,13 @@
   } function render(keepFocus) { var focusId = keepFocus && document.activeElement ? document.activeElement.id : null; var sel = focusId === 'f-q' ? document.activeElement.selectionStart : null; app.innerHTML = headerHtml() + picksHtml() +
       '<section id="board"><div class="sec-head"><h2>The board</h2><span class="sub">' + DATA.rows.length + ' pre-token protocols by implied launch value. Click a row for its plan.</span><span class="spacer"></span>' +
       '<div class="tabs">' + btn('tab-board', 'Pre-token board', '', ' aria-pressed="' + (state.tab === 'board') + '"') + btn('tab-live', 'Launched peers', '', ' aria-pressed="' + (state.tab === 'live') + '"') + '</div></div>' +
-      (state.tab === 'board' ? controlsHtml() + sandboxHtml() + mapHtml() + '<div class="mt14">' + boardHtml() + '</div>' : liveHtml()) + '</section>' + categoriesHtml() + methodologyHtml() + footerHtml(); if (focusId) { var el = el(focusId);
-      if (el) { el.focus(); if (sel !== null && el.setSelectionRange) el.setSelectionRange(sel, sel); } } } function openDetail(slug) { var e = bySlug[slug]; if (!e) return; state.p = slug; writeHash(); dialog.innerHTML = detailHtml(e);
+      (state.tab === 'board' ? controlsHtml() + sandboxHtml() + mapHtml() + '<div class="mt14">' + boardHtml() + '</div>' : liveHtml()) + '</section>' + categoriesHtml() + methodologyHtml() + footerHtml(); if (focusId) { var fe = el(focusId);
+      if (fe) { fe.focus(); if (sel !== null && fe.setSelectionRange) fe.setSelectionRange(sel, sel); } } } function openDetail(slug) { var e = bySlug[slug]; if (!e) return; state.p = slug; writeHash(); dialog.innerHTML = detailHtml(e);
     if (typeof dialog.showModal === 'function') { if (!dialog.open) dialog.showModal(); } else dialog.setAttribute('open', ''); } function closeDetail() {
     state.p = ''; writeHash(); if (dialog.open && dialog.close) dialog.close(); else dialog.removeAttribute('open'); } function applySort(key) {
     if (state.sort === key) state.dir = -state.dir; else { state.sort = key; state.dir = (key === 'rank' || key === 'capital') ? 1 : -1; } state.page = 1; writeHash(); render(false); } function resetAll() {
     state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: state.tab, sb: { peer: 1, mom: 1, long: 1 }, fc: 0.2, p: state.p, sec: '' };
-    rescore(); writeHash(); render(false); } function gotoSec(id) { var el = el(id); if (el) el.scrollIntoView(); } function closestAttr(ev, sel, attr) { var el = ev.target.closest ? ev.target.closest(sel) : null; return el ? el.getAttribute(attr) : null; }
+    rescore(); writeHash(); render(false); } function gotoSec(id) { var t = el(id); if (t) t.scrollIntoView(); } function closestAttr(ev, sel, attr) { var el = ev.target.closest ? ev.target.closest(sel) : null; return el ? el.getAttribute(attr) : null; }
   app.addEventListener('click', function (ev) { var open = closestAttr(ev, '[data-open]', 'data-open'); if (open) { openDetail(open); return; }
     var fc = closestAttr(ev, '[data-fc]', 'data-fc'); if (fc) { state.fc = Number(fc); rescore(); writeHash(); render(false); return; } var catRow = closestAttr(ev, '[data-cat]', 'data-cat');
     if (catRow) { state.cat = catRow; state.tab = 'board'; state.page = 1; writeHash(); render(false); gotoSec('board'); return; } var sortKey = closestAttr(ev, '[data-sort]', 'data-sort'); if (sortKey) { applySort(sortKey); return; }
@@ -269,7 +269,7 @@
     state.page = 1; writeHash(); render(false); });  dialog.addEventListener('click', function (ev) { if (ev.target === dialog || closestAttr(ev, '[data-act="close"]', 'data-act')) closeDetail(); });
   dialog.addEventListener('close', function () { if (state.p) { state.p = ''; writeHash(); } }); window.addEventListener('hashchange', function () { var p = state.p;
     state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: 'board', sb: { peer: 1, mom: 1, long: 1 }, fc: 0.2, p: '', sec: '' };
-    parseHash(); rescore(); render(false); if (state.p && state.p !== p) openDetail(state.p); else if (!state.p && dialog.open) closeDetail(); });
+    parseHash(); rescore(); render(false); if (state.p && state.p !== p) openDetail(state.p); else if (!state.p && dialog.open) closeDetail(); if (state.sec) gotoSec(state.sec); });
   function init() { var catCount = {}, chainCount = {}; DATA.rows.forEach(function (r) { var c = r.category || 'Uncategorised'; catCount[c] = (catCount[c] || 0) + 1; r.chains.forEach(function (ch) { chainCount[ch] = (chainCount[ch] || 0) + 1; }); });
     categories = Object.keys(catCount).sort().map(function (k) { return { name: k, n: catCount[k] }; });
     chainsList = Object.keys(chainCount).sort(function (a, b) { return chainCount[b] - chainCount[a]; }).map(function (k) { return { name: k, n: chainCount[k] }; }); parseHash(); rescore(); render(false); if (state.sec) gotoSec(state.sec);
