@@ -9,8 +9,10 @@
 // the way the market prices launched peers, from the snapshot's own figures only:
 //
 //   peerMult   category median of mcap/TVL over launched peers (multiples winsorized to
-//              [0.005, 5] so a peer whose TVL understates its business cannot price a category),
-//              shrunk toward the global median by peer count (w = n/(n+6)); p25/p75 give the range
+//              [0.005, 5] so a peer whose TVL understates its business cannot price a category;
+//              versioned deployments are set aside, since a version slice's TVL is not the
+//              business its token prices), blended toward the global median in log space by
+//              peer count (w = n/(n+16)); p25/p75 give the range
 //   momMult    1 + 0.35 * tanh(change_7d / 25)          (7-day TVL momentum, saturating)
 //   longMult   0.78 + 0.42 * (1 - exp(-age_days / 540))  (survived tokenless, saturating)
 //   breadth    1 + 0.04 * min(chains - 1, 5)             (distribution across chains)
@@ -21,6 +23,13 @@
 // airdrop pool = implied * allocation (6% + 6% * launched share), expected pool scales by
 // likelihood, and a farmer's share is their capital over an assumed farmer capital of 20% of TVL.
 // Every constant is stated in the dashboard's methodology; no protocol name is ever special-cased.
+//
+// radar-2.1's peer rules were selected by the leave-one-out backtest the dashboard runs: every
+// launched peer repriced from the others. The backtest found versioned deployments distorting
+// category medians (one token's market cap over a version slice's TVL) and arithmetic shrinkage
+// letting thin categories wander; log-space blending at k=16 with versioned peers set aside was
+// the best-calibrated variant (median prediction 1.18x actual). The dashboard shows the full
+// backtest, misses included.
 
 import { farmPlan } from './farm.ts';
 
@@ -75,8 +84,8 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  version: 'radar-2.0',
-  peer_shrink_k: 6,
+  version: 'radar-2.1',
+  peer_shrink_k: 16,
   peer_mult_min: 0.02,
   peer_mult_max: 2.5,
   momentum_weight: 0.35,
@@ -204,6 +213,7 @@ export interface PeerRow {
   mcap_usd: number;
   multiple: number;
   change_7d: number | null;
+  age_days: number | null;
 }
 
 /** Everything the dashboard renders, from the snapshot. */
@@ -274,6 +284,16 @@ function isPeer(p: SnapshotProtocol): boolean {
   return p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.category !== 'CEX';
 }
 
+/**
+ * A peer whose multiple may price a category: a launched peer that is not a versioned deployment.
+ * A version slice carries its token's whole market cap over a slice of the business's TVL, so its
+ * multiple prices the slice, not the business (the snapshot's Aave V2: $1.72B over $91M, while
+ * $14.4B of the same business sits in V3). Versioned peers still show in the Live view.
+ */
+function isPricingPeer(p: SnapshotProtocol): boolean {
+  return isPeer(p) && !VERSIONED.test(p.name);
+}
+
 /** A percentile of a sorted array by linear interpolation; the array must be non-empty. */
 function percentile(sorted: number[], q: number): number {
   if (sorted.length === 1) return sorted[0]!;
@@ -295,7 +315,7 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
   // measure (a prediction market's volume, a locker's fees), and one such peer must not price
   // a whole category.
   const winsor = (m: number): number => clamp(m, 0.005, 5);
-  const globalMults = snapshot.protocols.filter(isPeer).map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
+  const globalMults = snapshot.protocols.filter(isPricingPeer).map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
   const globalMedian = percentile(globalMults, 0.5);
   const globalP25 = percentile(globalMults, 0.25);
   const globalP75 = percentile(globalMults, 0.75);
@@ -306,15 +326,17 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     if (list) list.push(p);
     else byCategory.set(key, [p]);
   }
+  // Multiples blend in log space: a ratio's midpoint is geometric, so a category at 0.1x and the
+  // global 0.25x meet near 0.16x, not 0.18x, and thin categories stay closer to the global price.
   const shrink = (value: number | null, global: number, n: number): number => {
     if (value === null || n === 0) return round4(clamp(global, model.peer_mult_min, model.peer_mult_max));
     const w = n / (n + model.peer_shrink_k);
-    return round4(clamp(w * value + (1 - w) * global, model.peer_mult_min, model.peer_mult_max));
+    return round4(clamp(Math.exp(w * Math.log(value) + (1 - w) * Math.log(global)), model.peer_mult_min, model.peer_mult_max));
   };
   const peers: PeerStats[] = [];
   for (const [category, list] of byCategory) {
     const launched = list.filter((p) => !isPreToken(p)).length;
-    const mults = list.filter(isPeer).map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
+    const mults = list.filter(isPricingPeer).map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
     const n = mults.length;
     const median = n > 0 ? percentile(mults, 0.5) : null;
     const p25 = n > 0 ? percentile(mults, 0.25) : null;
@@ -497,6 +519,7 @@ export function liveRows(snapshot: Snapshot): PeerRow[] {
       mcap_usd: p.mcap_usd!,
       multiple: round4(p.mcap_usd! / p.tvl_usd),
       change_7d: p.change_7d,
+      age_days: ageDays(snapshot.as_of, p.listed_at),
     }));
 }
 
