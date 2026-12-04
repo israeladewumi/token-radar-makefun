@@ -71,3 +71,4 @@ footer{margin-top:44px;border-top:1px solid var(--line);padding-top:16px;color:v
 .pick-link{background:none;border:0;color:var(--teal);font:inherit;font-size:13px;font-weight:620;padding:0;text-align:right} .pick-link:hover{text-decoration:underline}
 .bt-kpis{margin:4px 0 10px} .bt-kpis .v{font-size:30px} .pick .delta{color:var(--teal)} .bt-worst li b{color:var(--text)} .kv .v.sens-cur{background:var(--chip);border:1px solid var(--amber-dim);border-radius:6px;padding:0 7px} #backtest h3{color:var(--text)}
 .note{color:var(--muted);font-size:12.5px} .note13{color:var(--muted);font-size:13.5px;margin:0} .mt14{margin-top:14px} .mt16{margin-top:16px} .bt-svg{width:100%;height:auto;display:block;margin-top:6px}
+.flags{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.flag{background:#2a2113;color:#f5b544;border:1px solid #8a6a2f;border-radius:999px;padding:3px 10px;font-size:12px}
