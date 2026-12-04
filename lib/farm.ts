@@ -23,6 +23,7 @@ export interface FarmPlan {
   capital: number;
   gasTotal: number;
   holdDays: number;
+  chain: string;
   risks: string[];
 }
 
@@ -118,7 +119,7 @@ const RISKS: Record<string, string[]> = {
 /**
  * Playbooks: [text, cost, time, txs] with {N} name, {C} chain, {CAP} capital, {G}/{G2}/{G3}
  * gas for 1/2/3 transactions, {H} hold days. txs 'W'/'W2'/'W3' scale with the hold's weeks.
- * The dashboard carries this table verbatim; keep the two in step.
+ * The filled plans ship to the dashboard in data.js; the playbooks themselves stay here.
  */
 const PLAYBOOKS: Record<string, [string, string, string, number | string][]> = {
   lending: [
@@ -275,6 +276,7 @@ export function farmPlan(p: SnapshotProtocol, age: number | null): FarmPlan {
     capital,
     gasTotal: Math.round(txs * gas * 100) / 100,
     holdDays: hold,
+    chain,
     risks: RISKS[family] ?? RISKS.generic!,
   };
 }

@@ -27,9 +27,9 @@
 // radar-2.1's peer rules were selected by the leave-one-out backtest the dashboard runs: every
 // launched peer repriced from the others. The backtest found versioned deployments distorting
 // category medians (one token's market cap over a version slice's TVL) and arithmetic shrinkage
-// letting thin categories wander; log-space blending at k=16 with versioned peers set aside was
-// the best-calibrated variant (median prediction 1.18x actual). The dashboard shows the full
-// backtest, misses included.
+// letting thin categories wander; log-space blending at k=16 with versioned peers set aside
+// calibrates the median prediction to 1.18x actual (typical miss x5.0, 25% within 2x, median
+// absolute error 91% over 119 peers). The dashboard shows the full backtest, misses included.
 
 import { farmPlan } from './farm.ts';
 
@@ -198,6 +198,7 @@ export interface RadarRow {
   ev_net_usd: number;
   ev_roi_pct: number;
   hold_days: number;
+  farm_chain: string;
   risks: string[];
   farm_steps: string[];
   plan_steps: { text: string; cost: string; time: string }[];
@@ -499,6 +500,7 @@ export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: n
     ev_net_usd: s.ev.evNet,
     ev_roi_pct: s.ev.evRoiPct,
     hold_days: s.plan.holdDays,
+    farm_chain: s.plan.chain,
     risks: s.plan.risks,
     farm_steps: s.plan.steps,
     plan_steps: s.plan.stepDetails,
