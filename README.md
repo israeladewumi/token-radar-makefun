@@ -23,12 +23,14 @@ scores every eligible pre-token protocol, and writes:
   backtest-credibility banner, top picks by expected value with a
   farmer-capital sensitivity toggle (10/20/40% of TVL, showing each
   pick's EV rank shift), search/filter/sort controls, a model sandbox
+  (peer weight plus backtest-rejected momentum/longevity tilts)
   that re-ranks the board live, a radar map, the ranked board, a
-  per-protocol detail view (score breakdown, launched-peer anchors,
+  per-protocol detail view (score breakdown, structural flags,
+  launched-peer anchors,
   EV at all three farmer-capital shares, risks, farm plan), a
   launched-peers tab, a category deep-dive (peer-multiple whisker
   chart, dispersion, top EV pick per category), and a methodology
-  section with the full leave-one-out backtest audit.
+  section with the full leave-one-out backtest audit and miss autopsy.
 - `screenshots/` — four captures of the dashboard (board, detail,
   sensitivity view, backtest audit).
 - `dossier.json` — built with the kit's `vendor/makefun-board.ts`.
@@ -38,25 +40,30 @@ as the program, and each detail view states whether its recomputation
 matches `board.json` exactly. At the default sandbox weights it always
 does; move a slider and the board re-ranks — nothing is hardcoded.
 
-## The model (radar-2.1)
+## The model (radar-3.0)
 
 Implied launch value (fully diluted):
 
 ```
-implied FDV = TVL × peer multiple × momentum × longevity × breadth
+implied FDV = TVL × peer multiple
 ```
 
-- **Peer multiple** — the median market-cap/TVL of launched peers in the
-  same category (versioned deployments set aside: a version slice's TVL
-  is not the business its token prices), winsorized to [0.005, 5] and
-  blended toward the global median in log space by sample size
-  (weight n/(n+16)), clamped to [0.02, 2.5]. The p25–p75 band gives
+- **Peer multiple** — the trimmed geometric mean of launched peers'
+  market-cap/TVL in the same category (versioned deployments set aside:
+  a version slice's TVL is not the business its token prices),
+  winsorized to [0.005, 5], extremes dropped at 5+ peers, blended
+  toward the global median in log space by sample size
+  (weight n/(n+16)), clamped to [0.02, 2.5]. The p20–p80 band gives
   the value range.
-- **Momentum** — `1 + 0.35·tanh(change_7d / 25)`, so one hot week cannot
-  dominate.
-- **Longevity** — `0.78 + 0.42·(1 − exp(−age_days / 540))`: survivors
-  price higher; missing listing dates fall back to the category median age.
-- **Breadth** — +4% per extra chain, capped at +20%.
+- **Tilts kept out of the price** — radar-2.1 multiplied in momentum,
+  longevity and breadth multipliers. Leave-one-out repricing of 119
+  launched peers showed they add noise, not signal (typical miss ×5.0
+  with them, ×4.6 without; median prediction 1.18× actual with,
+  1.02× without), so v3 keeps them in launch likelihood and farm
+  urgency, and the dashboard sandbox can re-add them as tilts.
+- **Structural flags** — rows whose category evidence is weak carry
+  flags: pass-through TVL (peers under 0.05×), thin peer evidence
+  (under 3 pricing peers), wide dispersion (p80/p20 over 10×).
 
 Launch likelihood (0–100) is a logistic score over the category launch
 rate, a tokenless-age hump peaking near 420 days, log-TVL scale, and
@@ -69,11 +76,14 @@ assumption, so the dashboard re-prices every EV live at 10%, 20% and
 **Backtest.** The dashboard reprices every launched peer leave-one-out
 — priced as if pre-token, from the other pricing peers, under the
 model's own rules — and publishes the audit: over 119 peers the
-median prediction is 1.18× the actual market cap (TVL×1 overstates
-4.07×), the median absolute error is 91%, 25% land within 2×, and
-the p25–p75 range holds 39% of actuals, with the worst misses named
-and diagnosed. The peer rules above were selected against this
-backtest; the page recomputes it from the snapshot on every load.
+median prediction is 1.02× the actual market cap (TVL×1 overstates
+4.07×), the median absolute error is 88%, 27% land within 2×, the
+typical miss is ×4.6, and the p20–p80 range holds 56% of actuals.
+A miss-autopsy panel diagnoses the five worst misses structurally
+(dead tokens, bridge escrow, staked principal, TVL-light businesses)
+and states what the model does about each. The peer rules above were
+selected against this backtest; the page recomputes it from the
+snapshot on every load.
 
 Farm plans come from 15 category playbooks (lending, DEX, perps, curators,
 basis trading, restaking, CDP, RWA, prediction markets, chains, bridges,
