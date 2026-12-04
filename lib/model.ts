@@ -8,15 +8,20 @@
 // Implied value (what the token would be worth if the protocol's record stayed as it is) is priced
 // the way the market prices launched peers, from the snapshot's own figures only:
 //
-//   peerMult   category median of mcap/TVL over launched peers (multiples winsorized to
+//   peerMult   trimmed geometric mean of mcap/TVL over launched peers (multiples winsorized to
 //              [0.005, 5] so a peer whose TVL understates its business cannot price a category;
 //              versioned deployments are set aside, since a version slice's TVL is not the
-//              business its token prices), blended toward the global median in log space by
-//              peer count (w = n/(n+16)); p25/p75 give the range
-//   momMult    1 + 0.35 * tanh(change_7d / 25)          (7-day TVL momentum, saturating)
-//   longMult   0.78 + 0.42 * (1 - exp(-age_days / 540))  (survived tokenless, saturating)
-//   breadth    1 + 0.04 * min(chains - 1, 5)             (distribution across chains)
-//   implied    round(TVL * peerMult * momMult * longMult * breadth)
+//              business its token prices; with 5+ peers the single highest and lowest multiple
+//              are dropped before averaging in log space), blended toward the global median in
+//              log space by peer count (w = n/(n+16)); p20/p80 give the range
+//   implied    round(TVL * peerMult)
+//
+// Momentum, longevity and chain breadth do not enter the price. radar-2.1 multiplied them in;
+// the leave-one-out backtest repricing 119 launched peers showed they add noise, not signal, to
+// what a token is worth (typical miss x5.0 with them, x4.6 without; median prediction 1.18x
+// actual with them, 1.02x without). They still inform launch likelihood and farm urgency,
+// where trajectory and survival belong. The trimmed mean replaced the median for the same
+// reason: one distorted peer cannot move it, yet every peer counts.
 //
 // Launch likelihood (0-100) is a logistic score over the category's launched share in the snapshot,
 // an age sweet-spot curve, log scale and momentum. Expected value then prices a farm position:
@@ -24,12 +29,15 @@
 // likelihood, and a farmer's share is their capital over an assumed farmer capital of 20% of TVL.
 // Every constant is stated in the dashboard's methodology; no protocol name is ever special-cased.
 //
-// radar-2.1's peer rules were selected by the leave-one-out backtest the dashboard runs: every
-// launched peer repriced from the others. The backtest found versioned deployments distorting
-// category medians (one token's market cap over a version slice's TVL) and arithmetic shrinkage
-// letting thin categories wander; log-space blending at k=16 with versioned peers set aside
-// calibrates the median prediction to 1.18x actual (typical miss x5.0, 25% within 2x, median
-// absolute error 91% over 119 peers). The dashboard shows the full backtest, misses included.
+// radar-3.0's peer rules were selected by the leave-one-out backtest the dashboard runs: every
+// launched peer repriced from the others. The audit found versioned deployments distorting
+// category medians (one token's market cap over a version slice's TVL), arithmetic shrinkage
+// letting thin categories wander, the p25-p75 band holding only 40% of actuals against a 50%
+// nominal, and the momentum/longevity/breadth multipliers adding noise. Trimmed log-mean
+// multiples, log-space blending at k=16, a p20-p80 range and price = TVL x multiple calibrate
+// the median prediction to 1.02x actual (typical miss x4.6, 27% within 2x, median absolute
+// error 88%, range holding 56% of actuals over 119 peers). The dashboard shows the full
+// backtest, misses included, with a structural autopsy of the worst five.
 
 import { farmPlan } from './farm.ts';
 
@@ -84,7 +92,7 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  version: 'radar-2.1',
+  version: 'radar-3.0',
   peer_shrink_k: 16,
   peer_mult_min: 0.02,
   peer_mult_max: 2.5,
@@ -117,8 +125,11 @@ export interface PeerStats {
   launch_rate: number;
   peers: number;
   median: number | null;
+  trimmed: number | null;
+  p20: number | null;
   p25: number | null;
   p75: number | null;
+  p80: number | null;
   mult: number;
   mult_low: number;
   mult_high: number;
@@ -311,6 +322,13 @@ function medianOf(values: number[]): number | null {
   return percentile([...values].sort((a, b) => a - b), 0.5);
 }
 
+/** The trimmed geometric mean of sorted multiples: extremes dropped at 5+, averaged in log space. */
+function trimmedMean(sorted: number[]): number | null {
+  if (sorted.length === 0) return null;
+  const t = sorted.length >= 5 ? sorted.slice(1, -1) : sorted;
+  return Math.exp(t.reduce((s, m) => s + Math.log(m), 0) / t.length);
+}
+
 /** Peer statistics per category: launched share, mcap/TVL quartiles, and the shrunk multiple. */
 export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { peers: PeerStats[]; globalMult: number } {
   // Multiples are winsorized before any quartile: a peer at 400x TVL is a business TVL does not
@@ -319,8 +337,8 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
   const winsor = (m: number): number => clamp(m, 0.005, 5);
   const globalMults = snapshot.protocols.filter(isPricingPeer).map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
   const globalMedian = percentile(globalMults, 0.5);
-  const globalP25 = percentile(globalMults, 0.25);
-  const globalP75 = percentile(globalMults, 0.75);
+  const globalP20 = percentile(globalMults, 0.2);
+  const globalP80 = percentile(globalMults, 0.8);
   const byCategory = new Map<string, SnapshotProtocol[]>();
   for (const p of snapshot.protocols) {
     const key = p.category ?? 'Uncategorised';
@@ -341,8 +359,11 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     const mults = list.filter(isPricingPeer).map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
     const n = mults.length;
     const median = n > 0 ? percentile(mults, 0.5) : null;
+    const trimmed = trimmedMean(mults);
+    const p20 = n > 0 ? percentile(mults, 0.2) : null;
     const p25 = n > 0 ? percentile(mults, 0.25) : null;
     const p75 = n > 0 ? percentile(mults, 0.75) : null;
+    const p80 = n > 0 ? percentile(mults, 0.8) : null;
     const ages = list.filter(isEligible).map((p) => ageDays(snapshot.as_of, p.listed_at)).filter((a): a is number => a !== null);
     peers.push({
       category,
@@ -351,11 +372,14 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
       launch_rate: round4(list.length > 0 ? launched / list.length : 0),
       peers: n,
       median: median === null ? null : round4(median),
+      trimmed: trimmed === null ? null : round4(trimmed),
+      p20: p20 === null ? null : round4(p20),
       p25: p25 === null ? null : round4(p25),
       p75: p75 === null ? null : round4(p75),
-      mult: shrink(median, globalMedian, n),
-      mult_low: shrink(p25, globalP25, n),
-      mult_high: shrink(p75, globalP75, n),
+      p80: p80 === null ? null : round4(p80),
+      mult: shrink(trimmed, globalMedian, n),
+      mult_low: shrink(p20, globalP20, n),
+      mult_high: shrink(p80, globalP80, n),
       median_age_days: medianOf(ages),
     });
   }
@@ -370,7 +394,7 @@ function statsFor(p: SnapshotProtocol, peers: PeerStats[], globalMult: number): 
   if (found) return found;
   return {
     category: key, total: 0, launched: 0, launch_rate: 0, peers: 0,
-    median: null, p25: null, p75: null,
+    median: null, trimmed: null, p20: null, p25: null, p75: null, p80: null,
     mult: globalMult, mult_low: globalMult, mult_high: globalMult, median_age_days: null,
   };
 }
@@ -390,10 +414,11 @@ export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: Pe
   const momentumMult = round4(1 + model.momentum_weight * Math.tanh(growth / model.momentum_scale));
   const longevityMult = round4(model.longevity_base + model.longevity_gain * (1 - Math.exp(-ageUsed / model.longevity_tau_days)));
   const breadthMult = round4(1 + model.breadth_per_chain * Math.min(Math.max(p.chains.length, 1) - 1, model.breadth_max_chains));
-  const rest = momentumMult * longevityMult * breadthMult;
-  const implied = Math.max(1, Math.round(p.tvl_usd * stats.mult * rest));
-  const impliedLow = Math.max(1, Math.round(p.tvl_usd * stats.mult_low * rest));
-  const impliedHigh = Math.max(implied, Math.round(p.tvl_usd * stats.mult_high * rest));
+  // Price is TVL x peer multiple alone; the three multipliers above are reported for the
+  // dashboard's sandbox tilts and feed likelihood/urgency, not the price (see header).
+  const implied = Math.max(1, Math.round(p.tvl_usd * stats.mult));
+  const impliedLow = Math.max(1, Math.round(p.tvl_usd * stats.mult_low));
+  const impliedHigh = Math.max(implied, Math.round(p.tvl_usd * stats.mult_high));
   const scaleNorm = clamp((Math.log10(Math.max(p.tvl_usd, 1)) - model.scale_log_min) / model.scale_log_span, 0, 1);
   const z = model.like_intercept
     + model.like_launch * stats.launch_rate
