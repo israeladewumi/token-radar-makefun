@@ -19,12 +19,18 @@ scores every eligible pre-token protocol, and writes:
   eligible pre-token protocol in the snapshot), each with an implied launch
   value, a p25–p75 range, a launch-likelihood estimate, a farming EV, and a
   concrete farm plan.
-- `dashboard/` — a self-contained offline page: KPI strip, top picks by
-  expected value, search/filter/sort controls, a model sandbox that re-ranks
-  the board live, a radar map, the ranked board, a per-protocol detail view
-  (score breakdown, launched-peer anchors, risks, farm plan), a launched-peers
-  tab, and a methodology section.
-- `screenshots/` — three captures of the dashboard.
+- `dashboard/` — a self-contained offline page: KPI strip with a
+  backtest-credibility banner, top picks by expected value with a
+  farmer-capital sensitivity toggle (10/20/40% of TVL, showing each
+  pick's EV rank shift), search/filter/sort controls, a model sandbox
+  that re-ranks the board live, a radar map, the ranked board, a
+  per-protocol detail view (score breakdown, launched-peer anchors,
+  EV at all three farmer-capital shares, risks, farm plan), a
+  launched-peers tab, a category deep-dive (peer-multiple whisker
+  chart, dispersion, top EV pick per category), and a methodology
+  section with the full leave-one-out backtest audit.
+- `screenshots/` — four captures of the dashboard (board, detail,
+  sensitivity view, backtest audit).
 - `dossier.json` — built with the kit's `vendor/makefun-board.ts`.
 
 The dashboard recomputes every score in the browser from the same formulas
@@ -32,7 +38,7 @@ as the program, and each detail view states whether its recomputation
 matches `board.json` exactly. At the default sandbox weights it always
 does; move a slider and the board re-ranks — nothing is hardcoded.
 
-## The model (radar-2.0)
+## The model (radar-2.1)
 
 Implied launch value (fully diluted):
 
@@ -41,9 +47,11 @@ implied FDV = TVL × peer multiple × momentum × longevity × breadth
 ```
 
 - **Peer multiple** — the median market-cap/TVL of launched peers in the
-  same category, winsorized to [0.005, 5] and shrunk toward the global
-  median by sample size (weight n/(n+6)), clamped to [0.02, 2.5]. The
-  p25–p75 band gives the value range.
+  same category (versioned deployments set aside: a version slice's TVL
+  is not the business its token prices), winsorized to [0.005, 5] and
+  blended toward the global median in log space by sample size
+  (weight n/(n+16)), clamped to [0.02, 2.5]. The p25–p75 band gives
+  the value range.
 - **Momentum** — `1 + 0.35·tanh(change_7d / 25)`, so one hot week cannot
   dominate.
 - **Longevity** — `0.78 + 0.42·(1 − exp(−age_days / 540))`: survivors
@@ -53,8 +61,19 @@ implied FDV = TVL × peer multiple × momentum × longevity × breadth
 Launch likelihood (0–100) is a logistic score over the category launch
 rate, a tokenless-age hump peaking near 420 days, log-TVL scale, and
 momentum. Farming EV assumes a 6–12% airdrop allocation (scaled by the
-category launch rate) shared over farmer capital of 20% of TVL, minus the
-plan's gas on the protocol's cheapest chain.
+category launch rate) shared over farmer capital, minus the plan's gas
+on the protocol's cheapest chain. Farmer capital is a stated
+assumption, so the dashboard re-prices every EV live at 10%, 20% and
+40% of TVL and shows how the pick order shifts.
+
+**Backtest.** The dashboard reprices every launched peer leave-one-out
+— priced as if pre-token, from the other pricing peers, under the
+model's own rules — and publishes the audit: over 119 peers the
+median prediction is 1.18× the actual market cap (TVL×1 overstates
+4.07×), the median absolute error is 91%, 25% land within 2×, and
+the p25–p75 range holds 39% of actuals, with the worst misses named
+and diagnosed. The peer rules above were selected against this
+backtest; the page recomputes it from the snapshot on every load.
 
 Farm plans come from 15 category playbooks (lending, DEX, perps, curators,
 basis trading, restaking, CDP, RWA, prediction markets, chains, bridges,
