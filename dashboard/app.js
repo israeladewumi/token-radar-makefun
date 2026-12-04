@@ -1,6 +1,5 @@
-/* Launch Radar dashboard. scoreRow() is the model, run live on data.js: at board weights and a
- * 20% farmer-capital share it reproduces board.json exactly. backtest() reprices every launched
- * peer leave-one-out. No network. */
+/* Launch Radar: scoreRow() runs the model live (board weights + 20% farmer capital reproduce
+ * board.json); backtest() is the leave-one-out audit. No network. */
 (function () { 'use strict'; var DATA = window.RADAR, M = DATA.model, FC = 0.2;
   function trim1(x) { return x.toFixed(x >= 100 ? 0 : 1).replace(/\.0$/, ''); } function fmtUsd(n) { if (n === null || n === undefined || !isFinite(n)) return '—'; var a = Math.abs(n);
     var s = a >= 1e9 ? '$' + trim1(a / 1e9) + 'B' : a >= 1e6 ? '$' + trim1(a / 1e6) + 'M' : a >= 1e3 ? '$' + trim1(a / 1e3) + 'K' : '$' + Math.round(a);
@@ -27,29 +26,29 @@
   }
   /* EV of a scored row at any farmer-capital share: expected pool share less gas. */
   function evAt(row, s, share) { var fc = Math.max(row.tvl_usd * share, s.plan.capital); return round2(s.expectedPool * (s.plan.capital / fc) - s.plan.gasTotal); }
-  /* Leave-one-out backtest: every launched peer repriced from the other pricing peers, with the
-   * model's own rules (winsorized multiples, log-space shrinkage, versioned peers set aside).
-   * Baselines: the global median alone, and TVL x 1. Computed once from DATA.live. */
+  /* Leave-one-out backtest: each launched peer repriced from the others under the model's own
+   * rules; baselines are the global median alone and TVL x 1. Computed once from DATA.live. */
   var VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/; var BT = null; function pctile(sorted, q) { if (sorted.length === 1) return sorted[0]; var at = (sorted.length - 1) * q, lo = Math.floor(at), hi = Math.min(sorted.length - 1, lo + 1);
     return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo); } function spearman(a, b) { function ranks(v) { var idx = v.map(function (x, i) { return [x, i]; }).sort(function (p, q) { return p[0] - q[0]; }), r = new Array(v.length);
       for (var i = 0; i < idx.length;) { var j = i; while (j + 1 < idx.length && idx[j + 1][0] === idx[i][0]) j++; var avg = (i + j) / 2 + 1; for (var k = i; k <= j; k++) r[idx[k][1]] = avg; i = j + 1; }
       return r; } var ra = ranks(a), rb = ranks(b), n = a.length, ma = 0, mb = 0, num = 0, da = 0, db = 0, i; for (i = 0; i < n; i++) { ma += ra[i] / n; mb += rb[i] / n; }
     for (i = 0; i < n; i++) { num += (ra[i] - ma) * (rb[i] - mb); da += (ra[i] - ma) * (ra[i] - ma); db += (rb[i] - mb) * (rb[i] - mb); } return num / Math.sqrt(da * db); } function btMetrics(rows, key) {
     var le = rows.map(function (r) { return Math.abs(Math.log10(r[key] / r.actual)); }).sort(function (a, b) { return a - b; }); var ratios = rows.map(function (r) { return r[key] / r.actual; }); return { factor: Math.pow(10, pctile(le, 0.5)),
+      medAbsPct: pctile(rows.map(function (r) { return Math.abs(r[key] - r.actual) / r.actual * 100; }).sort(function (a, b) { return a - b; }), 0.5),
       within2: ratios.filter(function (x) { return x >= 0.5 && x <= 2; }).length / rows.length, medRatio: pctile(ratios.slice().sort(function (a, b) { return a - b; }), 0.5),
       rho: spearman(rows.map(function (r) { return r[key]; }), rows.map(function (r) { return r.actual; }))
-    }; } function btDiag(r) { var c = r.cat || ''; if (VERSIONED.test(r.name)) return 'version slice: one token’s mcap over part of the business (now set aside from peer pricing)';
+    }; } function btDiag(r) { var c = r.cat || ''; if (VERSIONED.test(r.name)) return 'version slice: one token’s mcap over part of the business (set aside from pricing)';
     if (r.actual < 1e6) return 'dead token: mcap near zero despite real TVL'; if (c === 'Prediction Market') return 'prediction markets price volume and fees, not TVL';
     if (/bridge/i.test(c)) return 'bridge TVL is escrow; the mcap is a chain token or dead'; if (/staking|restak/i.test(c)) return 'staking tokens price operator fees, not staked principal';
     if (r.ratio < 0.1) return 'mcap prices flows or fees the snapshot cannot see'; if (r.ratio > 10) return 'TVL overstates the business this token prices'; return 'idiosyncratic token outcome'; } function backtest() {
     if (BT) return BT; var pool = DATA.live.filter(function (p) { return !VERSIONED.test(p.name); }); function mults(list) { return list.map(function (p) { return clamp(p.mcap_usd / p.tvl_usd, 0.005, 5); }).sort(function (a, b) { return a - b; }); }
-    function blend(v, gv, n) { if (v === null || n === 0) return clamp(gv, M.peer_mult_min, M.peer_mult_max); var w = n / (n + M.peer_shrink_k);
-      return clamp(Math.exp(w * Math.log(v) + (1 - w) * Math.log(gv)), M.peer_mult_min, M.peer_mult_max); } var rows = DATA.live.map(function (p) { var others = pool.filter(function (q) { return q.slug !== p.slug; }); var g = mults(others);
+    function blend(v, gv, n) { if (v === null || n === 0) return round4(clamp(gv, M.peer_mult_min, M.peer_mult_max)); var w = n / (n + M.peer_shrink_k);
+      return round4(clamp(Math.exp(w * Math.log(v) + (1 - w) * Math.log(gv)), M.peer_mult_min, M.peer_mult_max)); } var rows = DATA.live.map(function (p) { var others = pool.filter(function (q) { return q.slug !== p.slug; }); var g = mults(others);
       var cat = mults(others.filter(function (q) { return (q.category || 'Uncategorised') === (p.category || 'Uncategorised'); })); var n = cat.length, st = statsFor(p);
       var ageUsed = p.age_days !== null && p.age_days !== undefined ? p.age_days : (st.median_age_days !== null ? st.median_age_days : 365);
-      var growth = p.change_7d !== null && p.change_7d !== undefined ? p.change_7d : 0; var rest = (1 + M.momentum_weight * Math.tanh(growth / M.momentum_scale)) *
-        (M.longevity_base + M.longevity_gain * (1 - Math.exp(-ageUsed / M.longevity_tau_days))) *
-        (1 + M.breadth_per_chain * Math.min(Math.max(p.chains.length, 1) - 1, M.breadth_max_chains)); var mult = blend(n ? pctile(cat, 0.5) : null, pctile(g, 0.5), n); var low = blend(n ? pctile(cat, 0.25) : null, pctile(g, 0.25), n);
+      var growth = p.change_7d !== null && p.change_7d !== undefined ? p.change_7d : 0; var rest = round4(1 + M.momentum_weight * Math.tanh(growth / M.momentum_scale)) *
+        round4(M.longevity_base + M.longevity_gain * (1 - Math.exp(-ageUsed / M.longevity_tau_days))) *
+        round4(1 + M.breadth_per_chain * Math.min(Math.max(p.chains.length, 1) - 1, M.breadth_max_chains)); var mult = blend(n ? pctile(cat, 0.5) : null, pctile(g, 0.5), n); var low = blend(n ? pctile(cat, 0.25) : null, pctile(g, 0.25), n);
       var high = blend(n ? pctile(cat, 0.75) : null, pctile(g, 0.75), n); var pred = p.tvl_usd * mult * rest; return { slug: p.slug, name: p.name, cat: p.category || 'Uncategorised', tvl: p.tvl_usd, actual: p.mcap_usd,
         pred: pred, glob: p.tvl_usd * clamp(pctile(g, 0.5), M.peer_mult_min, M.peer_mult_max), tvl1: p.tvl_usd, ratio: pred / p.mcap_usd, n: n, inRange: p.mcap_usd >= p.tvl_usd * low * rest && p.mcap_usd <= p.tvl_usd * high * rest
       }; }); var byCat = {}; rows.forEach(function (r) { (byCat[r.cat] = byCat[r.cat] || []).push(r); }); var cats = Object.keys(byCat).filter(function (c) { return byCat[c].length >= 4; }).map(function (c) {
@@ -59,12 +58,10 @@
       n: rows.length, priced: pool.length, rows: rows, cats: cats, model: btMetrics(rows, 'pred'), glob: btMetrics(rows, 'glob'), tvl1: btMetrics(rows, 'tvl1'),
       coverage: rows.filter(function (r) { return r.inRange; }).length / rows.length, worst: byMiss.slice(0, 6), best: byMiss.slice(-4).reverse()
     }; return BT; }
-  /* Farm plans are generated per protocol by the model program (lib/farm.ts playbooks) and
-   * ship in data.js as structured steps; the page prices EV from the same capital and gas. */
-  var GAS_USD = { Ethereum: 4.5, Arbitrum: 0.12, Base: 0.06, Optimism: 0.09, Polygon: 0.03, Solana: 0.01, Binance: 0.05, Avalanche: 0.06, Bitcoin: 0.9, Tron: 0.5, 'Hyperliquid L1': 0.01, Monad: 0.02, Berachain: 0.05, Sonic: 0.03, 'zkSync Era': 0.08, Linea: 0.06, Scroll: 0.05, Mantle: 0.04, Sei: 0.02, Aptos: 0.02, Sui: 0.02, Near: 0.01, Blast: 0.07, Mode: 0.05, Taiko: 0.06 };
-  function farmChain(row) { var best = null; row.chains.forEach(function (c) { var gas = GAS_USD[c] !== undefined ? GAS_USD[c] : 0.2; if (best === null || gas < best.gas) best = { chain: c, gas: gas }; });
-    return best || { chain: 'Ethereum', gas: GAS_USD.Ethereum }; } function farmPlan(row) {
-    return { steps: row.plan_steps, stepStrings: row.farm_steps, capital: row.farm_capital_usd, gasTotal: row.gas_total_usd, holdDays: row.hold_days, risks: row.risks, chain: farmChain(row).chain }; }
+  /* Farm plans ship in data.js as structured steps (lib/farm.ts playbooks, cheapest chain
+   * included); the page prices EV from the same capital and gas. */
+  function farmPlan(row) {
+    return { steps: row.plan_steps, stepStrings: row.farm_steps, capital: row.farm_capital_usd, gasTotal: row.gas_total_usd, holdDays: row.hold_days, risks: row.risks, chain: row.farm_chain }; }
   function el(id) { return document.getElementById(id); } var app = el('app'); var dialog = el('detail'); var PAGE = 25;
   var state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: 'board', sb: { peer: 1, mom: 1, long: 1 }, fc: 0.2, p: '', sec: '' };
   var scored = []; var bySlug = {}; var categories = [], chainsList = []; function rescore() { FC = state.fc; scored = DATA.rows.map(function (r) { return { row: r, s: scoreRow(r, state.sb), rank: 0 }; });
@@ -86,21 +83,20 @@
     if (h.indexOf('dir=') < 0) state.dir = (state.sort === 'rank' || state.sort === 'capital') ? 1 : -1; } function radarSvg() {
     return '<svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="21" fill="none" stroke="#1f2a3d" stroke-width="1.5"/><circle cx="23" cy="23" r="13" fill="none" stroke="#1f2a3d" stroke-width="1.5"/><path d="M23 23 L23 2 A21 21 0 0 1 41 14 Z" fill="#f5b544" opacity="0.28"/><line x1="23" y1="23" x2="41" y2="14" stroke="#f5b544" stroke-width="1.5"/><circle cx="32" cy="30" r="2.4" fill="#f5b544"/><circle cx="15" cy="13" r="2" fill="#2dd4bf"/><circle cx="23" cy="23" r="2" fill="#e8eef6"/></svg>';
   } function headerHtml() { var total = DATA.rows.reduce(function (n, r) { return n + r.implied_value_usd; }, 0);
-    function kpi(k, v, s) { return '<div class="kpi"><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; }
     return '<header class="masthead"><div class="brand">' + radarSvg() + '<div><div class="wordmark">LAUNCH <span class="radar-word">RADAR</span></div>' +
       '<p class="tagline">Every pre-token protocol in the snapshot, priced by what its launch would be worth — plus how to farm it.</p></div></div>' +
       '<div class="meta-chips"><span class="chip">Snapshot <b>' + esc(DATA.as_of) + '</b></span><span class="chip">Source <b>' + esc(DATA.source) + '</b></span><span class="chip">Model <b>' + esc(M.version) + '</b></span></div></header>' +
       '<div class="kpis">' + kpi('Protocols scanned', DATA.scanned, 'at $5M+ TVL') + kpi('Pre-token ranked', DATA.rows.length, 'watchlist + all eligible') +
       kpi('Watchlist covered', DATA.watchlist_size + '<span class="unit"> / ' + DATA.watchlist_size + '</span>', 'all 40 ranked') + kpi('Total implied FDV', fmtUsd(total), 'if all launched') + '</div>' + credHtml(); } function credHtml() { var b = backtest();
     return '<button type="button" class="cred" data-act="goto-bt"><span class="cred-tag">BACKTESTED</span> Leave-one-out on ' + b.n + ' launched peers: typical miss ×' + b.model.factor.toFixed(1) +
-      ', median prediction ' + b.model.medRatio.toFixed(2) + '× actual (TVL×1 overstates ' + b.tvl1.medRatio.toFixed(1) + '×), ' + Math.round(b.model.within2 * 100) +
-      '% within 2×, range held ' + Math.round(b.coverage * 100) + '% of actuals. <b>Read the audit ↓</b></button>'; } function picksHtml() { var picks = scored.filter(function (e) { return e.s.likelihood >= 35; })
-      .sort(function (a, b) { return b.s.evNet - a.s.evNet; }).slice(0, 5); var cards = picks.map(function (e) { var r = e.row, s = e.s;
+      ' (median error ' + Math.round(b.model.medAbsPct) + '%), median prediction ' + b.model.medRatio.toFixed(2) + '× actual (TVL×1 overstates ' + b.tvl1.medRatio.toFixed(1) + '×), ' + Math.round(b.model.within2 * 100) +
+      '% within 2×, range held ' + Math.round(b.coverage * 100) + '% of actuals. <b>Read the audit ↓</b></button>'; } function picksHtml() { var cand = scored.filter(function (e) { return e.s.likelihood >= 35; }); var baseRank = {}; if (state.fc !== 0.2) cand.slice().sort(function (a, b) { return evAt(b.row, b.s, 0.2) - evAt(a.row, a.s, 0.2); }).forEach(function (e, i) { baseRank[e.row.slug] = i + 1; });
+    var picks = cand.slice().sort(function (a, b) { return b.s.evNet - a.s.evNet; }).slice(0, 5); var cards = picks.map(function (e) { var r = e.row, s = e.s;
       function num(k, v, cls) { return '<span><span class="k">' + k + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + v + '</span></span>'; }
-      return '<button type="button" class="pick" data-open="' + esc(r.slug) + '"><span class="rank">BOARD #' + e.rank + (r.watchlist ? ' · WATCHLIST' : '') + '</span>' +
+      return '<button type="button" class="pick" data-open="' + esc(r.slug) + '"><span class="rank">BOARD #' + e.rank + (r.watchlist ? ' · WATCHLIST' : '') + (baseRank[r.slug] ? ' · <span class="delta">EV #' + baseRank[r.slug] + ' at 20%</span>' : '') + '</span>' +
         '<div class="name">' + esc(r.name) + '</div><div class="cat">' + esc(r.category || 'Uncategorised') + ' · ' + esc(s.plan.chain) + '</div><div class="nums">' + num('Implied FDV', fmtUsd(s.implied)) + num('Likelihood', s.likelihood.toFixed(0) + '%') +
         num('EV net', fmtUsd(s.evNet), 'ev') + num('Farm', fmtUsdFull(s.plan.capital) + ' · ' + s.plan.holdDays + 'd') + '</div></button>'; }).join('');
-    return '<section><div class="sec-head"><h2>Top picks by expected value</h2>' + '<span class="sub">Best EV per farm at 35%+ likelihood; board ranks by FDV.</span><span class="spacer"></span>' +
+    return '<section><div class="sec-head"><h2>Top picks by expected value</h2>' + '<span class="sub">Best EV per farm at 35%+ likelihood; board ranks by FDV.' + (state.fc !== 0.2 ? ' At ' + Math.round(state.fc * 100) + '% the order shifts; cards show each pick’s EV rank at 20%.' : '') + '</span><span class="spacer"></span>' +
       '<span class="fc-label">Farmer capital</span><span class="fc-seg" role="group" aria-label="Farmer capital share of TVL">' +
       [0.1, 0.2, 0.4].map(function (f) { return '<button type="button" class="btn" data-fc="' + f + '" aria-pressed="' + (state.fc === f) + '">' + Math.round(f * 100) + '% of TVL</button>'; }).join('') + '</span></div>' +
       '<div class="picks">' + cards + '</div></section>'; } function controlsHtml() { function opts(list, cur, label) { return '<option value="">' + label + '</option>' + list.map(function (c) {
@@ -116,7 +112,7 @@
       '<label class="check"><input type="checkbox" id="f-watch"' + (state.watch ? ' checked' : '') + '> Watchlist only</label>' + btn('reset', 'Reset', 'ghost') + '</div>';
   } function sandboxHtml() { function slider(id, label, v) { return '<div class="slider"><label for="sb-' + id + '">' + label + '<output id="sb-' + id + '-o">×' + v.toFixed(2) + '</output></label>' +
         '<input type="range" id="sb-' + id + '" min="0" max="2" step="0.05" value="' + v + '"></div>'; }
-    return '<div class="sandbox"><h3>Model sandbox</h3><p class="sub">Re-weight the judgement factors. At ×1.00 and 20% farmer capital this page reproduces board.json exactly; move a slider and the board re-ranks.</p>' +
+    return '<div class="sandbox"><h3>Model sandbox</h3><p class="sub">At ×1.00 and 20% farmer capital this page reproduces board.json exactly; move a slider to re-rank.</p>' +
       '<div class="sliders">' + slider('peer', 'Peer weight', state.sb.peer) + slider('mom', 'Momentum weight', state.sb.mom) + slider('long', 'Longevity weight', state.sb.long) + '</div>' +
       (sbActive() ? '<p class="sandbox-note">Sandbox weights active — ranks differ from board.json. ' + btn('sb-reset', 'Board weights') + '</p>' : '') + '</div>';
   } function mapHtml() { var W = 760, H = 330, L = 54, R = 736, T = 14, B = 288; var maxImp = scored.length ? scored[0].s.implied : 1;
@@ -149,9 +145,10 @@
         (p.symbol ? ' <span class="proto-cat">' + esc(p.symbol) + '</span>' : '') + '<br><span class="proto-cat">' + esc(p.category || 'Uncategorised') + '</span></td>' +
         '<td>' + fmtUsd(p.tvl_usd) + '</td><td>' + fmtUsd(p.mcap_usd) + '</td><td>' + fmtMult(p.multiple) + '</td><td class="' + pctClass(p.change_7d) + '">' + fmtPct(p.change_7d) + '</td></tr>'; }).join('');
     return '<div class="table-wrap"><table><thead><tr><th class="l">#</th><th class="l">Launched protocol</th><th>TVL</th><th>Mcap</th><th>mcap / TVL</th><th>7d</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<p class="sub" style="color:var(--muted);font-size:13px;margin-top:10px">These tokens already trade, so they are not ranked; their multiples anchor the model.</p>';
+      '<p class="note13 mt14">These tokens already trade, so they are not ranked; their multiples anchor the model.</p>';
   } function factor(label, value, pct, neg, note) { return '<div class="factor"><div class="frow"><span>' + label + '</span><span class="fv">' + value + '</span></div>' +
       '<div class="bar"><i class="' + (neg ? 'neg' : '') + '" style="left:' + (neg ? (50 - pct) : 0) + '%;width:' + pct + '%"></i></div>' + '<div class="fnote">' + note + '</div></div>'; }
+  function kpi(k, v, s) { return '<div class="kpi"><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; }
   function kv(k, v, cls) { return '<div class="kv"><span class="k">' + k + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + v + '</span></div>'; }
   function panel(h, body, style) { return '<div class="panel"' + (style ? ' style="' + style + '"' : '') + '><h3>' + h + '</h3>' + body + '</div>'; }
   function btn(act, label, cls, extra) { return '<button type="button" class="btn' + (cls ? ' ' + cls : '') + '" data-act="' + act + '"' + (extra || '') + '>' + label + '</button>'; }
@@ -194,12 +191,12 @@
         '<line x1="' + x(s.median).toFixed(1) + '" y1="' + (y - 5) + '" x2="' + x(s.median).toFixed(1) + '" y2="' + (y + 5) + '" stroke="#e8eef6" stroke-width="2"/>' +
         '<circle cx="' + x(s.mult).toFixed(1) + '" cy="' + y + '" r="4" fill="#f5b544"/>' + '<text x="' + (R + 8) + '" y="' + (y + 4) + '" fill="#64748c" font-size="11">' + s.peers + ' peers</text>'; });
     var rows = cats.slice().sort(function (a, b) { return (agg[b.category] ? agg[b.category].imp : 0) - (agg[a.category] ? agg[a.category].imp : 0); }).map(function (s) { var a = agg[s.category] || { n: 0, imp: 0, top: null };
-      return '<tr class="row cat-row" data-cat="' + esc(s.category) + '" tabindex="0"><td class="l"><span class="proto-name">' + esc(s.category) + '</span></td><td>' + a.n + '</td><td>' + Math.round(s.launch_rate * 100) + '%</td><td>' + s.peers + '</td><td>' + (s.median === null ? '—' : fmtMult(s.median)) + '</td><td><b>' + fmtMult(s.mult) + '</b></td><td>' + fmtUsd(a.imp) + '</td><td>' +
+      return '<tr class="row cat-row" data-cat="' + esc(s.category) + '" tabindex="0"><td class="l"><span class="proto-name">' + esc(s.category) + '</span></td><td>' + a.n + '</td><td>' + Math.round(s.launch_rate * 100) + '%</td><td>' + s.peers + '</td><td>' + (s.median === null ? '—' : fmtMult(s.median)) + '</td><td>' + (s.p25 !== null && s.p75 !== null && s.p25 > 0 ? '×' + (s.p75 / s.p25).toFixed(1) : '—') + '</td><td><b>' + fmtMult(s.mult) + '</b></td><td>' + fmtUsd(a.imp) + '</td><td>' +
         (a.top ? '<button type="button" class="pick-link" data-open="' + esc(a.top.row.slug) + '">' + esc(a.top.row.name) + ' · ' + fmtUsd(a.top.s.evNet) + ' EV</button>' : '—') + '</td></tr>';
     }).join(''); return '<section id="categories"><div class="sec-head"><h2>Categories</h2><span class="sub">Peer multiples and implied value by category. Click a row to filter.</span></div>' +
       '<div class="radar-map"><h3>Peer multiples by category</h3><p class="sub">Teal bar: middle half of peers’ mcap/TVL. White tick: median. Amber dot: multiple used, log-shrunk toward the global ' + fmtMult(DATA.global_mult) + ' (dashed).</p>' +
       '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Peer multiples by category">' + g + '</svg></div>' +
-      '<div class="table-wrap" class="mt14"><table><thead><tr><th class="l">Category</th><th>Ranked</th><th>Launched</th><th>Peers</th><th>Median</th><th>Used</th><th>Total implied</th><th>Top EV pick</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+      '<div class="table-wrap mt14"><table><thead><tr><th class="l">Category</th><th>Ranked</th><th>Launched</th><th>Peers</th><th>Median</th><th>Spread</th><th>Used</th><th>Total implied</th><th>Top EV pick</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   } function backtestHtml() { var b = backtest(); var W = 760, H = 330, L = 56, R = 740, T = 14, B = 292; function x(v) { return L + (clamp(Math.log10(Math.max(v, 1e5)), 5, 10) - 5) / 5 * (R - L); }
     function y(v) { return B - (clamp(Math.log10(Math.max(v, 1e5)), 5, 10) - 5) / 5 * (B - T); } var g = ''; [[1e6, '$1M'], [1e7, '$10M'], [1e8, '$100M'], [1e9, '$1B']].forEach(function (t) {
       g += '<line x1="' + x(t[0]).toFixed(1) + '" y1="' + T + '" x2="' + x(t[0]).toFixed(1) + '" y2="' + B + '" stroke="#16202f"/><text x="' + x(t[0]).toFixed(1) + '" y="' + (B + 18) + '" fill="#64748c" font-size="11" text-anchor="middle">' + t[1] + '</text>' +
@@ -209,35 +206,35 @@
       '<line x1="' + x(1e5) + '" y1="' + (y(1e5) + d) + '" x2="' + x(1e10) + '" y2="' + (y(1e10) + d) + '" stroke="#2dd4bf" stroke-dasharray="5 4" opacity="0.7"/>'; var dots = b.rows.map(function (r) { var inside = r.ratio >= 0.5 && r.ratio <= 2;
       return '<circle cx="' + x(r.actual).toFixed(1) + '" cy="' + y(r.pred).toFixed(1) + '" r="3.2" fill="' + (inside ? '#2dd4bf' : '#f5b544') + '" opacity="0.75"><title>' + esc(r.name) + ' — actual ' + fmtUsd(r.actual) + ', predicted ' + fmtUsd(r.pred) + '</title></circle>';
     }).join(''); var labels = b.worst.slice(0, 3).map(function (r) { return '<text x="' + (x(r.actual) + 6).toFixed(1) + '" y="' + (y(r.pred) - 5).toFixed(1) + '" fill="#e8eef6" font-size="11">' + esc(r.name) + '</text>'; }).join('');
-    function stat(k, v, s) { return '<div class="kpi"><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; } function baseRow(name, m) {
-      return '<tr><td class="l"><span class="proto-name">' + name + '</span></td><td>×' + m.factor.toFixed(1) + '</td><td>' + Math.round(m.within2 * 100) + '%</td><td>' + m.medRatio.toFixed(2) + '×</td><td>' + m.rho.toFixed(2) + '</td></tr>';
+    function baseRow(name, m) {
+      return '<tr><td class="l"><span class="proto-name">' + name + '</span></td><td>×' + m.factor.toFixed(1) + '</td><td>' + Math.round(m.medAbsPct) + '%</td><td>' + Math.round(m.within2 * 100) + '%</td><td>' + m.medRatio.toFixed(2) + '×</td><td>' + m.rho.toFixed(2) + '</td></tr>';
     } var catRows = b.cats.map(function (c) { return '<tr><td class="l">' + esc(c.cat) + '</td><td>' + c.n + '</td><td>×' + c.factor.toFixed(1) + '</td><td>' + Math.round(c.within2 * 100) + '%</td></tr>'; }).join(''); var worst = b.worst.map(function (r) {
       return '<li><b>' + esc(r.name) + '</b> (' + esc(r.cat) + ') — actual ' + fmtUsd(r.actual) + ', predicted ' + fmtUsd(r.pred) + ' (' + (r.ratio >= 1 ? r.ratio.toFixed(0) + '× over' : (1 / r.ratio).toFixed(0) + '× under') + '): ' + esc(btDiag(r)) + '.</li>';
     }).join(''); var best = b.best.map(function (r) { return esc(r.name) + ' ' + r.ratio.toFixed(2) + '×'; }).join(' · '); var rwa = b.cats.filter(function (c) { return c.cat === 'RWA'; })[0];
     return '<div class="panel" id="backtest"><h3>Leave-one-out backtest — every launched token repriced from the others</h3>' +
-      '<p style="color:var(--muted);font-size:13.5px;margin:0 0 12px">Each of the ' + b.n + ' launched peers is priced as if pre-token, from the other ' + b.priced + ' pricing peers, under the model’s own rules.</p>' +
-      '<div class="kpis bt-kpis">' + stat('Peers repriced', b.n, b.priced + ' pricing peers') + stat('Typical miss', '×' + b.model.factor.toFixed(1), 'median |log error|') +
-      stat('Within 2×', Math.round(b.model.within2 * 100) + '%', 'of actual market caps') + stat('Range held', Math.round(b.coverage * 100) + '%', 'actuals inside p25–p75') + '</div>' +
+      '<p class="note13" style="margin-bottom:12px">Each of the ' + b.n + ' launched peers is priced as if pre-token, from the other ' + b.priced + ' pricing peers, under the model’s own rules.</p>' +
+      '<div class="kpis bt-kpis">' + kpi('Peers repriced', b.n, b.priced + ' pricing peers') + kpi('Typical miss', '×' + b.model.factor.toFixed(1), 'median error ' + Math.round(b.model.medAbsPct) + '%') +
+      kpi('Within 2×', Math.round(b.model.within2 * 100) + '%', 'of actual market caps') + kpi('Range held', Math.round(b.coverage * 100) + '%', 'actuals inside p25–p75') + '</div>' +
       '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Predicted versus actual market cap, log scale" class="bt-svg">' + g + dots + labels +
       '<text x="' + ((L + R) / 2) + '" y="' + (H - 4) + '" fill="#64748c" font-size="11" text-anchor="middle">Actual market cap (log)</text>' +
       '<text x="14" y="' + ((T + B) / 2) + '" fill="#64748c" font-size="11" text-anchor="middle" transform="rotate(-90 14 ' + ((T + B) / 2) + ')">Predicted (log)</text></svg>' +
       '<div class="map-legend"><span><span class="sw" style="background:#2dd4bf"></span>Within 2×</span><span><span class="sw" style="background:#f5b544"></span>Outside 2×</span><span>Dashed: 2× band around exact</span></div>' +
-      '<div class="method-grid" class="mt14">' +
-      '<div><h3>Against baselines</h3><div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Pricer</th><th>Typical miss</th><th>Within 2×</th><th>Median ratio</th><th>Rank ρ</th></tr></thead><tbody>' +
+      '<div class="method-grid mt14">' +
+      '<div><h3>Against baselines</h3><div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Pricer</th><th>Typical miss</th><th>Median error</th><th>Within 2×</th><th>Median ratio</th><th>Rank ρ</th></tr></thead><tbody>' +
       baseRow('This model (' + M.version + ')', b.model) + baseRow('Global median only', b.glob) + baseRow('TVL × 1', b.tvl1) + '</tbody></table></div>' +
       '<p class="note">The anchor’s job is calibration: TVL×1 overstates value ' + b.tvl1.medRatio.toFixed(1) + '× on median, this model ' + b.model.medRatio.toFixed(2) + '×. Pooled rank ρ is a wash (TVL ' + b.tvl1.rho.toFixed(2) + ', model ' + b.model.rho.toFixed(2) + ') — cross-category dispersion swamps the signal, so category detail earns its keep <i>within</i> categories' + (rwa ? ' (RWA typical miss ×' + rwa.factor.toFixed(1) + ')' : '') + '.</p></div>' +
       '<div><h3>Where the anchor holds</h3><div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Category</th><th>Peers</th><th>Typical miss</th><th>Within 2×</th></tr></thead><tbody>' + catRows + '</tbody></table></div>' +
       '<p class="note">Read implied FDV as an order of magnitude. The p25–p75 range held ' + Math.round(b.coverage * 100) + '% of actuals against a 50% nominal — token outcomes are more dispersed than peer multiples, which is why every row also carries a likelihood and an EV range.</p></div></div>' +
       '<h3 class="mt16">Worst misses, named</h3><ul class="risks bt-worst">' + worst + '</ul>' +
       '<p class="note">Closest calls (predicted ÷ actual): ' + best + '.</p></div>'; } function methodologyHtml() { var formula = 'implied FDV = TVL × peerMult × momMult × longMult × breadthMult\n\n' +
-      'peerMult   median mcap/TVL of launched peers (versioned\n' + '           deployments set aside; winsorized [0.005, 5]),\n' +
-      '           log-blended toward the global ' + fmtMult(DATA.global_mult) + ' by w = n/(n+16);\n' + '           range from peer p25/p75\n' +
-      'momMult    1 + 0.35 × tanh(7d change / 25)   [0.65 – 1.35]\n' + 'longMult   0.78 + 0.42 × (1 − e^(−age/540d)) [0.78 – 1.20]\n' +
-      'breadth    1 + 0.04 per extra chain          [1.00 – 1.20]\n\n' + 'likelihood logistic on category launch rate, an age hump peaking\n' +
-      '           near 14 months, log-TVL scale, 7d momentum\n' + 'EV         implied × allocation (6–12%) × likelihood\n' + '           × your capital / farmer capital (10/20/40% of TVL) − gas';
+      'peerMult  median mcap/TVL of launched peers (versioned set aside;\n' + '          winsorized [0.005, 5]), log-blended to the global ' + fmtMult(DATA.global_mult) + '\n' +
+      '          by w = n/(n+16); range from peer p25/p75\n' +
+      'momMult   1 + 0.35 × tanh(7d change / 25)    [0.65 – 1.35]\n' + 'longMult  0.78 + 0.42 × (1 − e^(−age/540d))  [0.78 – 1.20]\n' +
+      'breadth   1 + 0.04 per extra chain           [1.00 – 1.20]\n\n' + 'likelihood logistic on category launch rate, an age hump peaking\n' +
+      '          near 14 months, log-TVL scale, 7d momentum\n' + 'EV        implied × allocation (6–12%) × likelihood\n' + '          × your capital / farmer capital (10/20/40% of TVL) − gas';
     return '<section class="method"><div class="sec-head"><h2>Methodology</h2><span class="sub">Every figure is computed from the snapshot by this file’s code.</span></div>' +
-      backtestHtml() + '<div class="method-grid" class="mt14">' + panel('The value model', '<div class="formula">' + esc(formula) + '</div>' +
-      '<p><b>Coverage.</b> The board ranks the 40-protocol watchlist plus every other eligible pre-token protocol — ' + DATA.rows.length + ' of ' + DATA.scanned + ' scanned. Eligible: no token recorded (no market cap, CoinGecko id or symbol), and not a versioned deployment, exchange, bridge or staking wrapper, nor exchange-branded or wrapped. The Categories section shows every multiple used.</p>' +
+      backtestHtml() + '<div class="method-grid mt14">' + panel('The value model', '<div class="formula">' + esc(formula) + '</div>' +
+      '<p><b>Coverage.</b> The board ranks the 40-protocol watchlist plus every other eligible pre-token protocol — ' + DATA.rows.length + ' of ' + DATA.scanned + ' scanned. Eligible: no token recorded (no market cap, CoinGecko id or symbol), and not a versioned, exchange, bridge or staking product. The Categories section shows every multiple used.</p>' +
       '<p><b>Why these factors.</b> TVL is the only scale the snapshot carries, so value starts there; the peer multiple prices that scale as the market prices launched peers; momentum and longevity adjust for trajectory and survival; breadth credits distribution. Likelihood stays separate: a protocol can be worth a fortune if it launches and still be unlikely to. TVL is not revenue, users or volume — the snapshot carries none — and thin categories borrow the global median. The 6–12% allocation is a stated assumption; farmer capital is the toggle above the picks.</p>') +
       panel('Farm playbooks', '<p>Each plan comes from a category playbook — lending, DEX, perps, curator, basis, restaking, CDP, RWA, prediction, chain, bridge, launchpad, privacy, yield — filled with the protocol’s name, cheapest chain, capital by TVL tier ($50–$500), a hold from its age (30–60 days), and a momentum note. Gas is priced per chain (Ethereum $4.50, most L2s under $0.15, Solana $0.01). Every step states its cost and its time; open any protocol to read its plan.</p>') + '</div></section>';
   } function footerHtml() {
