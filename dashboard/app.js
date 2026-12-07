@@ -157,7 +157,7 @@
     return '<div class="table-wrap"><table><thead><tr><th class="l">#</th><th class="l">Launched protocol</th><th>TVL</th><th>Mcap</th><th>mcap / TVL</th><th>7d</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<p class="note13 mt14">Already trading; their multiples anchor the model.</p>';
   } function factor(label, value, pct, neg, note) { return '<div class="factor"><div class="frow"><span>' + label + '</span><span class="fv">' + value + '</span></div>' +
-      '<div class="bar"><i class="' + (neg ? 'neg' : '') + '" style="left:' + (neg ? (50 - pct) : 0) + '%;width:' + pct + '%"></i></div>' + '<div class="fnote">' + note + '</div></div>'; }
+      '<div class="bar"><i class="' + (neg ? 'neg' : '') + '" style="left:' + (neg ? Math.max(0, 50 - pct) : 0) + '%;width:' + (neg ? Math.min(pct, 50) : Math.min(pct, 100)) + '%"></i></div>' + '<div class="fnote">' + note + '</div></div>'; }
   function kpi(k, v, s) { return '<div class="kpi"><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; }
   function kv(k, v, cls) { return '<div class="kv"><span class="k">' + k + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + v + '</span></div>'; }
   function panel(h, body, style) { return '<div class="panel"' + (style ? ' style="' + style + '"' : '') + '><h3>' + h + '</h3>' + body + '</div>'; }
@@ -190,7 +190,7 @@
           st.peers ? 'Trimmed mean of ' + st.peers + ' peers, log-shrunk to the global ' + fmtMult(DATA.global_mult) + (st.guard ? '; pass-through guard caps the pull at 5\u00d7 category evidence' : '') + '.' : 'Global median; no priced peers here.') +
         factor('Scale', '\u00d7' + s.scaleMult.toFixed(2), (s.scaleMult - 0.4) / 2.1 * 100, s.scaleMult < 1, 'TVL vs the ' + fmtUsd(DATA.scale_ref_tvl) + ' peer median, exponent ' + M.scale_beta + '.') +
         factor('Growth tilt', '\u00d7' + s.momMult.toFixed(2), Math.abs(s.momMult - 1) / 0.18 * 50, s.momMult < 1, '7-day change ' + fmtPct(r.change_7d) + ', bounded; also drives likelihood.') +
-        factor('Survival tilt', '\u00d7' + s.longMult.toFixed(2), (s.longMult - 0.836) / 0.225 * 100, s.longMult < 1, fmtAge(s.ageUsed) + ' tokenless' + (r.age_days === null ? ' (category median)' : '') + ', normalized at 420d.') +
+        factor('Survival tilt', '\u00d7' + s.longMult.toFixed(2), Math.abs(s.longMult - 1) / 0.15 * 50, s.longMult < 1, fmtAge(s.ageUsed) + ' tokenless' + (r.age_days === null ? ' (category median)' : '') + ', normalized at 420d.') +
         factor('Calibration', '\u00d7' + DATA.calib.toFixed(2), Math.abs(DATA.calib - 1) / 0.25 * 50, DATA.calib < 1, 'Leave-one-out audit median: centres the median prediction at 1.00\u00d7.') +
         factor('Chain breadth', '\u00d7' + s.breadthMult.toFixed(2), (s.breadthMult - 1) / 0.2 * 100, false, r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + '. Noted, not priced.')) +
       panel('Launched ' + esc(r.category || '') + ' peers', anchorHtml) + '</div>' +
