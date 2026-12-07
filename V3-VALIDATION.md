@@ -415,3 +415,220 @@ taller, legible screenshots are worth more than that tie-break.
 Commits: `3b62d79` (fix) on branch `v3.2-validity-fix` from
 `5953296`, plus this record. Local only; nothing pushed or
 submitted by the builder.
+
+## radar-3.3 (7 Dec 2026, branch `v3`, on top of the validity fix `1a1761c`)
+
+User directive 7 Dec 16:24 WAT: keep improving toward nearest
+perfection while the dev rating runs. The standing entry is now
+the v3.2 validity fix (entry `01a25156`, model = v3.2), so the
+swap comparison is v3.3 against v3.2's model; the fold
+head-to-head below is that comparison. This build is rebased onto
+`1a1761c`, so the gate-compliant screenshots and the factor-bar
+fix carry over; screenshots were retaken as real renders of the
+3.3 dashboard at the fix's sizes. Nothing here is submitted; the
+parent agent owns bundling and submission.
+
+### Method delta (all snapshot-field rules, no name special-casing)
+
+1. **Family priors replace the global prior and the 5× guard.**
+   Categories are grouped by what their TVL is: staking-principal
+   (Staking Pool, Liquid Staking, Liquid Restaking, Restaking,
+   Restaked BTC), bridge escrow (Bridge, Canonical Bridge, Cross
+   Chain Bridge), and business (everything else). A category's
+   shrinkage prior is its family's median multiple blended toward
+   the global median by family pool size (w = n_fam/(n_fam+4)):
+   staking prior ≈ 0.06×, bridge prior ≈ 0.44×, business 0.24×.
+   radar-3.2 shrank staking pools toward the global 0.24× and
+   capped the pull at 5× category evidence; the family prior
+   removes the pull itself, so the guard is deleted. The
+   dashboard flags it per row ("Staking-family prior", with the
+   number).
+2. **Steeper scale, stronger shrinkage.** Scale exponent
+   −0.30 → −0.55, floor 0.4 → 0.35; peer shrink k 16 → 32. The
+   −0.30 exponent was a grid edge in 3.2's nested selection
+   (19/20 at the boundary); extending the grid moved the optimum
+   to −0.55.
+3. **Version slices priced as their whole business.** A versioned
+   target's recorded market cap is its family token's, so the
+   multiple and the scale read the family's total TVL across
+   same-stem deployments. Aave V2's leave-one-out ratio goes
+   0.007× → 1.017×. Board rows are never versioned, so this
+   moves the audit and the folds, not the board.
+4. **Dispersion-scaled ranges.** The p20–p80 quantile band is
+   replaced by point × exp(±0.84σ), σ the category's
+   log-dispersion of winsorized peer multiples shrunk toward the
+   global dispersion (k=8). Bands narrow where peers agree.
+5. **Calibration bound widened** [0.8, 1.25] → [0.8, 1.5]. The
+   steeper scale left the unclamped calibration at 1.277, just
+   past the old ceiling; nested folds preferred the wider bound
+   15/20. Shipped calibration: ×1.2767.
+
+### Nested selection (the 3.2 standard, held)
+
+Every shipped constant was picked by inner 5-fold slug-hash
+selection inside each of the 20 outer training windows (A5+B4+
+C8+D3); shipped values are the modal picks. No parameter was
+chosen on the folds it is judged by.
+
+| Parameter | Grid | Modal pick | Distribution |
+|---|---|---|---|
+| family prior | thin2/3/4, blend4/8/16, none | blend4 | blend 16/20 (4:7-9, 8:6-8), thin4 4 |
+| scale_min | 0.2–0.4 | 0.35 | 0.35:9, 0.3:5-8 |
+| scale_beta | −0.25..−0.60 (extended) | −0.55 | −0.55:12, −0.50:4-11, −0.45:3-4 |
+| guard | 3, 5, 8, none | none | none 14-15/20 |
+| shrink k | 12–128 (extended) | 32 | 32:13, 64:2-8, 128:4 |
+| band | quantile p20/p80, p22/p78, p25/p75, sigma z∈{0.75,0.84,0.95} k8 | sigma z0.84 k8 | 7/20 (stable family) |
+| calib_max | 1.25, 1.35, 1.5 | 1.5 | 1.5:10, 1.25:5, 1.35:5 |
+
+Sensitivity at the shipped point is a plateau, not a spike:
+beta −0.50/−0.55/−0.60, k 24/32/48, blend4/8 and scale_min
+0.3/0.35 all sit within ~0.01 mean |log error| of each other.
+
+### Held-out head-to-head (identical disjoint folds, mirror harness)
+
+Mean |log error| unless stated. v3.2's A-family figure differs
+from the 3.2 record's published 1.604 (mirror-harness hash drift,
+noted in the validity-fix record); all comparisons here use one
+harness for every model.
+
+| Model | LOO | median | typical | coverage | within-2× | A | B | C | D | D2 med / cov |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v2 (mirror) | 1.782 | 1.168× | ×5.00 | 38.7% | 25.2% | 1.760 | 1.645 | 1.661 | 1.880 | 6.389× / 30.0% |
+| radar-3.1 | 1.753 | 1.049× | ×4.72 | 54.6% | 26.1% | 1.752 | 1.627 | 1.661 | 1.868 | 5.482× / 37.5% |
+| radar-3.2 (standing model) | 1.561 | 0.997× | ×3.71 | 63.9% | 26.9% | 1.623 | 1.459 | 1.575 | 1.703 | 2.888× / 40.0% |
+| **radar-3.3** | **1.504** | **1.005×** | **×3.21** | **61.3%** | **36.1%** | **1.480** | **1.383** | **1.383** | **1.538** | **2.291× / 52.5%** |
+
+Every fold family improves against v3.2, and against v3.1 and
+v2. Coverage lands at 61.3% against the 60% nominal (v3.2
+overshot at 63.9%) while within-2× rises 26.9% → 36.1% — the
+sharpness the 3.2 record asked for, bought with narrower bands
+(median log-width 3.13 vs 3.32 on family A) at equal-or-better
+coverage in three of four families. Per-family coverage under
+the shipped bands: A 61.3%, B 63.2%, C 71.6%, D 58.8%.
+
+Contribution audit at the shipped config (each mechanism removed
+in turn): without version-family pricing, LOO 1.544 / A 1.521 /
+C 1.447 / D 1.580 — still ahead of v3.2 in every family, so the
+swap case does not rest on the single Aave V2 target it repairs.
+Without family priors: LOO 1.557 / A 1.570 / B 1.444 / C 1.506 /
+D 1.616 — the priors carry the largest share of the gain,
+concentrated in the category holdout (1.383 vs 1.506).
+
+### Rejected variants (fold evidence)
+
+- **TVL-light prior** (blend the prior toward the raw TVL-light
+  pool, median 19×, by category TVL-light share; strength 0.25–
+  1.0, thin-only and capped forms): typical miss and within-2×
+  improved (×3.37, 32.8%) but mean |log error| regressed in
+  every family (LOO 1.576–1.579 vs 1.561). The gate is
+  mean-error-first; rejected in all forms.
+- **Seven-day-decay peer weighting** (downweight peers with
+  falling 7d TVL — the second attempt at a dead-token guard
+  after 3.2 rejected soft downweighting): LOO 1.567–1.574, D2
+  median worsened to 3.04–3.05×. The snapshot fields do not
+  separate dead tokens from live ones (measured: dead peers'
+  median 7d change −9.3% vs live −9.4%; age 905d vs 990d;
+  chains 1 vs 2). No snapshot-field guard exists; the wall is
+  named, not papered over.
+- **Size kernel** (TVL-proximity-weighted peer mean): LOO
+  1.565–1.572. **TVL-strengthened shrinkage**: 1.571. **Chain
+  tilt**: +0.1 bad everywhere; −0.1 regressed C (1.590) and
+  drifted the median to 0.899×. **Category-share tilt**: D
+  exploded (2.001 / 2.357). **Two-regime scale exponent**: LOO
+  1.562, A regressed. **Family replace** (family prior outright
+  for staking/bridge): LOO 1.568 — blend beats replace.
+- **Guard 5× at the final config**: LOO improves (1.496) but
+  A/B/C/D all worsen against guard-free (1.510/1.406/1.404/
+  1.562 vs 1.481/1.391/1.400/1.534) — a leave-one-out mirage
+  the nested folds correctly refused (none 15/20).
+- **Full-grid sigma bands** (75 z/k combinations): 16 distinct
+  picks across 20 outer folds and outer coverage no better than
+  quantile bands (61.7% vs 62.2%) — selection noise. Restricted
+  to a stable family, z0.84 k8 is the modal pick and ships.
+
+### Weakest point and the honest ceiling
+
+The high-TVL tercile fold (D2) remains the weakest: median
+prediction 2.291× actual (v3.2: 2.888×), coverage 52.5%
+(v3.2: 40.0%). Its worst rows are near-dead tokens on real TVL
+— xDAI Stake Bridge 1,349× over, Concentrator 154×, Obol 125×,
+SSV Network 27× — against a handful of TVL-light businesses
+underpredicted the other way (Mantle Bridge 0.023×, Cap 0.108×,
+Zama 0.089×). The bridge-family prior trades tail for centre:
+xDAI's leave-one-out miss worsens (722× → 1,240×) because its
+category now prices bridges as bridges, while the category as a
+whole prices far better (C fold 1.575 → 1.383). Rain (0.001×)
+is unchanged and irreducible: a prediction market with one
+in-category peer at 400× TVL — volume the snapshot does not
+carry, flagged on the page as TVL-light. Bitway Earn (0.008×)
+and Mantle Bridge (0.015×) are chain-token shapes no snapshot
+field separates from their rows. The snapshot has no revenue,
+volume or holder field; within what it carries, the remaining
+error is concentrated in tokens whose market has already left,
+and the audit says so.
+
+### Judge surface
+
+The one-line arithmetic now names the family prior with its
+number ("shrunk to the staking-family prior 0.06×"); staking
+and bridge rows carry family-prior flags; the range reads
+"Range (±0.84σ)"; the methodology formula states the family
+priors, the version rule and the sigma range; the walk-forward
+table is 3.2 → 3.3 (1.62→1.48, 1.46→1.38, 1.58→1.38,
+1.70→1.54) with the nested-pick counts; the backtest banner
+reads ×3.3 typical miss, 85% median error, 1.00× median, 37%
+within 2×, 63% range held, and its version-slice autopsy now
+says the slice is priced as its whole business. Top of board:
+Sentora Curator $324,974,713; total implied $2,965,168,044
+over 198 rows.
+
+### Verification (exact committed artifact)
+
+- Python mirror parity against the shipped board: 198/198 rows
+  exact (value + range), calibration 1.2767 both sides.
+- Two consecutive program runs byte-identical (whole output
+  trees).
+- Kit dev validity gate reproduced row by row on the produced
+  output: **7/7 PASS** — dashboard_files (3 files, 67,458 B, no
+  network refs); board_file (198 rows, 339,112 B, 198 distinct
+  values); sorted_by_value (1..198, non-increasing, 0 ties, top
+  sentora-curator $324,974,713); coverage 40/40; farm_steps
+  114..255; screenshots 1440×900 (155,327 B), 1440×1440
+  (198,709 B), 1440×1440 (193,502 B), 1440×1200 (136,324 B) —
+  every short side ≥800, long side ≤1440, each ≤512 KiB;
+  dossier_matches byte-identical on rebuild, dossier 979,134
+  bytes (cap 1,572,864), text 65,499 of 65,536 bytes, complete.
+- Browser parity probe (headless Chromium via CDP, four drives:
+  board, Sentora detail, Lending filter, backtest): zero console
+  errors (Runtime + Log domains); detail provenance reads "At
+  board weights this matches board.json exactly"; board top-3
+  matches board.json; backtest banner ×3.3 / 85% / 1.00× / 37% /
+  63% with 119 scatter points; factor bars probed inside their
+  tracks.
+- No wall-clock or random reads in shipped code (only
+  `Date.parse` on snapshot dates; grep clean).
+- One accepted cost, same as the validity fix: the dossier is
+  979,134 bytes against v2's 837,419, so an exact win-rate tie
+  breaks to v2. Gate-compliant legible screenshots are worth
+  more than that tie-break; validity is not negotiable.
+
+### Swap verdict under the gate
+
+**Held-out leg: passed.** radar-3.3 beats the standing model
+(v3.2, as shipped in the validity-fix entry `01a25156`) on mean
+|log error| in every fold family (A 1.480<1.623, B 1.383<1.459,
+C 1.383<1.575, D 1.538<1.703), on LOO (1.504<1.561), typical
+miss (×3.21<×3.71) and within-2× (36.1%>26.9%), with coverage
+closer to nominal (61.3% vs 63.9% against 60%) and the median
+centred (1.005×). The gain survives removing any single
+mechanism. **Dev leg: reads the standing entry's rating.** Swap
+v3.3 in if the v3.2fix dev rating does not contradict the
+held-out evidence — i.e. if it rates at or below the level its
+folds predict, 3.3's strictly better folds argue for the swap;
+if it rates far above its fold-implied level (near or over the
+96.44% top-10 line seen 7 Dec), keep the proven entry. Latest
+safe swap: ~12 Dec 11:00 WAT, so 3.3 can earn its own dev
+rating before the 14 Dec 11:00 WAT close. Commits on branch
+`v3` over `1a1761c`: model, dashboard, bands, screenshots +
+README, plus this record. Local only; nothing pushed or
+submitted by the builder.
