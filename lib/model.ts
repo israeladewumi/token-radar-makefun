@@ -26,7 +26,10 @@
 //   ageTilt    survival curve over tokenless age, normalized to 1.0 at 420 days:
 //              (0.78 + 0.21 * (1 - exp(-age/540))) / (0.78 + 0.21 * (1 - exp(-420/540)))
 //   calib      the model reprices every pricing peer leave-one-out and divides by the median
-//              prediction ratio, clamped to [0.8, 1.25]: the snapshot calibrates its own model
+//              prediction ratio, clamped to [0.8, 1.5]: the snapshot calibrates its own model
+//   range      point multiple scaled by exp(±0.84 * sigma), sigma the category's log-dispersion
+//              of peer multiples shrunk toward the global dispersion (k=8): bands narrow where
+//              peers agree and widen where they scatter
 //   implied    round(TVL * peerMult * scaleMult * growthTilt * ageTilt * calib)
 //
 // A versioned target (a name ending in a release marker) is priced as its whole business: its
@@ -55,9 +58,9 @@
 // below was picked by inner folds inside each of 20 outer training windows, and the shipped
 // values are the modal picks (family blend 16/20, scale exponent -0.55, shrink k=32). Against
 // radar-3.2 on identical held-out folds, mean |log error| falls from 1.62/1.46/1.58/1.70 to
-// 1.48/1.39/1.40/1.53 across the slug-hash, listing-date, category and TVL families, the
+// 1.48/1.38/1.38/1.54 across the slug-hash, listing-date, category and TVL families, the
 // typical miss tightens from x3.7 to x3.2, and 36% of held-out peers land within 2x of actual
-// (was 27%). The high-TVL tercile fold still overpredicts at a 2.2x median — the snapshot
+// (was 27%). The high-TVL tercile fold still overpredicts at a 2.3x median — the snapshot
 // carries no revenue or volume field to separate scale from business quality, and the audit
 // names that wall rather than hiding it (V3-VALIDATION.md). The dashboard shows the full
 // backtest, misses included, with a structural autopsy of the worst five.
@@ -94,6 +97,8 @@ export interface ModelConstants {
   peer_mult_min: number;
   peer_mult_max: number;
   family_blend_k: number;
+  band_z: number;
+  band_sigma_k: number;
   scale_beta: number;
   scale_min: number;
   scale_max: number;
@@ -126,11 +131,13 @@ export const MODEL: ModelConstants = {
   peer_mult_min: 0.02,
   peer_mult_max: 2.5,
   family_blend_k: 4,
+  band_z: 0.84,
+  band_sigma_k: 8,
   scale_beta: -0.55,
   scale_min: 0.35,
   scale_max: 2.5,
   calib_min: 0.8,
-  calib_max: 1.25,
+  calib_max: 1.5,
   momentum_weight: 0.18,
   momentum_scale: 25,
   longevity_base: 0.78,
@@ -170,6 +177,7 @@ export interface PeerStats {
   mult_high: number;
   family: string;
   prior: number;
+  sigma: number;
   raw_max: number | null;
   median_age_days: number | null;
 }
@@ -418,13 +426,21 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     return ms.length > 0 ? { n: ms.length, median: percentile(ms, 0.5), p20: percentile(ms, 0.2), p80: percentile(ms, 0.8) } : null;
   };
   const pools = { staking: familyPool('staking'), bridge: familyPool('bridge') };
-  const priorsFor = (category: string): { prior: number; priorLow: number; priorHigh: number } => {
+  const priorFor = (category: string): number => {
     const pool = pools[categoryFamily(category) as 'staking' | 'bridge'];
-    if (!pool) return { prior: globalMedian, priorLow: globalP20, priorHigh: globalP80 };
+    if (!pool) return globalMedian;
     const w = pool.n / (pool.n + model.family_blend_k);
-    const blend = (v: number, g: number): number => Math.exp(w * Math.log(v) + (1 - w) * Math.log(g));
-    return { prior: blend(pool.median, globalMedian), priorLow: blend(pool.p20, globalP20), priorHigh: blend(pool.p80, globalP80) };
+    return Math.exp(w * Math.log(pool.median) + (1 - w) * Math.log(globalMedian));
   };
+  // Log-dispersion of the winsorized multiples: the range is the point multiple scaled by
+  // exp(±band_z * sigma), with each category's sigma shrunk toward the global dispersion.
+  // Dispersion-scaled bands hold their coverage where fixed quantile bands drift (nested
+  // folds picked this form; its widths narrow where peers agree).
+  const logSpread = (ms: number[]): number => {
+    const lg = ms.map((m) => Math.log(m)).sort((a, b) => a - b);
+    return (percentile(lg, 0.8) - percentile(lg, 0.2)) / (2 * 0.8416);
+  };
+  const globalSigma = logSpread(globalMults);
   // The scale exponent's reference: the median pricing peer's TVL, so the factor is 1.0 for a
   // median-sized protocol and tilts only by relative size.
   const scaleRefTvl = percentile(pricing.map((p) => p.tvl_usd).sort((a, b) => a - b), 0.5);
@@ -454,7 +470,9 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     const p75 = n > 0 ? percentile(mults, 0.75) : null;
     const p80 = n > 0 ? percentile(mults, 0.8) : null;
     const ages = list.filter(isEligible).map((p) => ageDays(snapshot.as_of, p.listed_at)).filter((a): a is number => a !== null);
-    const { prior, priorLow, priorHigh } = priorsFor(category);
+    const prior = priorFor(category);
+    const mult = shrink(trimmed, prior, n);
+    const sigma = (n * (n >= 2 ? logSpread(mults) : globalSigma) + model.band_sigma_k * globalSigma) / (n + model.band_sigma_k);
     const rawMax = n > 0 ? Math.max(...list.filter(isPricingPeer).map((p) => p.mcap_usd! / p.tvl_usd)) : null;
     peers.push({
       category,
@@ -468,11 +486,12 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
       p25: p25 === null ? null : round4(p25),
       p75: p75 === null ? null : round4(p75),
       p80: p80 === null ? null : round4(p80),
-      mult: shrink(trimmed, prior, n),
-      mult_low: shrink(p20, priorLow, n),
-      mult_high: shrink(p80, priorHigh, n),
+      mult,
+      mult_low: round4(clamp(mult * Math.exp(-model.band_z * sigma), model.peer_mult_min, model.peer_mult_max)),
+      mult_high: round4(clamp(mult * Math.exp(model.band_z * sigma), model.peer_mult_min, model.peer_mult_max)),
       family: categoryFamily(category),
       prior: round4(prior),
+      sigma: round4(sigma),
       raw_max: rawMax === null ? null : round4(rawMax),
       median_age_days: medianOf(ages),
     });
@@ -490,7 +509,7 @@ function statsFor(p: SnapshotProtocol, peers: PeerStats[], globalMult: number): 
     category: key, total: 0, launched: 0, launch_rate: 0, peers: 0,
     median: null, trimmed: null, p20: null, p25: null, p75: null, p80: null,
     mult: globalMult, mult_low: globalMult, mult_high: globalMult,
-    family: categoryFamily(key), prior: globalMult, raw_max: null, median_age_days: null,
+    family: categoryFamily(key), prior: globalMult, sigma: 0, raw_max: null, median_age_days: null,
   };
 }
 

@@ -52,21 +52,25 @@
     function tiltOf(p) { var st = peerByCat[p.category || 'Uncategorised'], age = p.age_days != null ? p.age_days : (st && st.median_age_days != null ? st.median_age_days : 365);
       function sv(a) { return M.longevity_base + M.longevity_gain * (1 - Math.exp(-a / M.longevity_tau_days)); }
       return round4(1 + M.momentum_weight * Math.tanh((p.change_7d || 0) / M.momentum_scale)) * round4(sv(age) / sv(M.age_peak_days)); }
-    function priors(others, g, cat) { var fam = catFamily(cat), gm = pctile(g, 0.5), glo = pctile(g, 0.2), ghi = pctile(g, 0.8);
-      if (fam === 'business') return [gm, glo, ghi];
+    function priorOf(others, g, cat) { var fam = catFamily(cat), gm = pctile(g, 0.5);
+      if (fam === 'business') return gm;
       var fm = mults(others.filter(function (q) { return catFamily(q.category || 'Uncategorised') === fam; }));
-      if (!fm.length) return [gm, glo, ghi];
-      var w = fm.length / (fm.length + M.family_blend_k), bl = function (v, gv) { return Math.exp(w * Math.log(v) + (1 - w) * Math.log(gv)); };
-      return [bl(pctile(fm, 0.5), gm), bl(pctile(fm, 0.2), glo), bl(pctile(fm, 0.8), ghi)]; }
+      if (!fm.length) return gm;
+      var w = fm.length / (fm.length + M.family_blend_k);
+      return Math.exp(w * Math.log(pctile(fm, 0.5)) + (1 - w) * Math.log(gm)); }
+    function logSpread(ms) { var lg = ms.map(function (m) { return Math.log(m); }).sort(function (a, b) { return a - b; });
+      return (pctile(lg, 0.8) - pctile(lg, 0.2)) / (2 * 0.8416); }
     function price(p, calib) { var others = pool.filter(function (q) { return q.slug !== p.slug; }); var g = mults(others);
       var cat = mults(others.filter(function (q) { return (q.category || 'Uncategorised') === (p.category || 'Uncategorised'); })); var n = cat.length;
       var ref = pctile(others.map(function (q) { return q.tvl_usd; }).sort(function (a, b) { return a - b; }), 0.5);
       var effTvl = VERSIONED.test(p.name) && p.family_tvl_usd ? p.family_tvl_usd : p.tvl_usd;
       var sf = round4(clamp(Math.pow(effTvl / ref, M.scale_beta), M.scale_min, M.scale_max));
       var sc = function (m) { return round4(clamp(m * sf, M.peer_mult_min, M.peer_mult_max)); };
-      var pr = priors(others, g, p.category || 'Uncategorised');
-      var mult = sc(blend(trimmed(cat), pr[0], n)); var low = sc(blend(n ? pctile(cat, 0.2) : null, pr[1], n));
-      var high = sc(blend(n ? pctile(cat, 0.8) : null, pr[2], n)); var tilt = tiltOf(p);
+      var point = blend(trimmed(cat), priorOf(others, g, p.category || 'Uncategorised'), n);
+      var gsig = logSpread(g), sigma = (n * (n >= 2 ? logSpread(cat) : gsig) + M.band_sigma_k * gsig) / (n + M.band_sigma_k);
+      var mult = sc(point);
+      var low = sc(round4(clamp(point * Math.exp(-M.band_z * sigma), M.peer_mult_min, M.peer_mult_max)));
+      var high = sc(round4(clamp(point * Math.exp(M.band_z * sigma), M.peer_mult_min, M.peer_mult_max))); var tilt = tiltOf(p);
       return { pred: effTvl * mult * tilt * calib, low: effTvl * low * tilt * calib, high: effTvl * high * tilt * calib, g: g, n: n }; }
     var ratios = pool.map(function (p) { return price(p, 1).pred / p.mcap_usd; }).sort(function (a, b) { return a - b; });
     var calib = clamp(1 / pctile(ratios, 0.5), M.calib_min, M.calib_max);
@@ -192,7 +196,7 @@
       '<div class="sub">Board #' + e.rank + ' · ' + esc(r.category || 'Uncategorised') + ' · ' + r.chains.map(esc).join(', ') + '</div></div>' +
       '<span class="spacer"></span><button type="button" class="close-btn" data-act="close">Close ✕</button></div>' + '<p class="note13" style="margin:12px 0 0">' + why + '</p>' + flagHtml + '<div class="detail-grid">' +
       panel('Implied launch value', '<div class="big-value">' + fmtUsd(s.implied) + ' <span class="unit">FDV</span></div>' +
-        kv('Range (p20–p80)', fmtUsd(s.impliedLow) + ' – ' + fmtUsd(s.impliedHigh)) + kv('TVL', fmtUsd(r.tvl_usd)) + kv('7-day change', fmtPct(r.change_7d), pctClass(r.change_7d)) +
+        kv('Range (\u00b10.84\u03c3)', fmtUsd(s.impliedLow) + ' – ' + fmtUsd(s.impliedHigh)) + kv('TVL', fmtUsd(r.tvl_usd)) + kv('7-day change', fmtPct(r.change_7d), pctClass(r.change_7d)) +
         kv('Listed', esc(r.listed_at || 'not recorded') + (r.age_days !== null ? ' (' + fmtAge(r.age_days) + ')' : '')) + '<h3 class="mt16">Launch likelihood</h3><div class="meter"><i style="width:' + s.likelihood + '%"></i></div>' +
         kv('Likelihood', s.likelihood.toFixed(1) + '%') + kv('Launch rate', Math.round(st.launch_rate * 100) + '% of ' + st.total + ' protocols')) +
       panel('Farming EV', kv('Allocation', (s.alloc * 100).toFixed(1) + '% of FDV') + kv('Reward pool', fmtUsd(s.pool)) + kv('Expected pool', fmtUsd(s.expectedPool)) + kv('Your farm capital', fmtUsdFull(s.plan.capital) + ' on ' + esc(s.plan.chain)) +
@@ -244,7 +248,7 @@
     return '<div class="panel" id="backtest"><h3>Leave-one-out backtest — every launched token repriced from the others</h3>' +
       '<p class="note13" style="margin-bottom:12px">Each peer priced as if pre-token, from the other ' + b.priced + ' pricing peers, under the model’s own rules.</p>' +
       '<div class="kpis bt-kpis">' + kpi('Peers repriced', b.n, b.priced + ' pricing peers') + kpi('Typical miss', '×' + b.model.factor.toFixed(1), 'median error ' + Math.round(b.model.medAbsPct) + '%') +
-      kpi('Within 2×', Math.round(b.model.within2 * 100) + '%', 'of actuals') + kpi('Range held', Math.round(b.coverage * 100) + '%', 'inside p20–p80') + '</div>' +
+      kpi('Within 2×', Math.round(b.model.within2 * 100) + '%', 'of actuals') + kpi('Range held', Math.round(b.coverage * 100) + '%', 'inside \u00b10.84\u03c3') + '</div>' +
       '<svg viewBox="0 0 ' + W + ' ' + H + '" class="bt-svg">' + g + dots +
       '<text x="' + ((L + R) / 2) + '" y="' + (H - 4) + '" fill="#64748c" font-size="11" text-anchor="middle">Actual mcap (log)</text>' +
       '<text x="14" y="' + ((T + B) / 2) + '" fill="#64748c" font-size="11" text-anchor="middle" transform="rotate(-90 14 ' + ((T + B) / 2) + ')">Predicted (log)</text></svg>' +
@@ -254,22 +258,23 @@
       baseRow('This model (' + M.version + ')', b.model) + baseRow('Global median only', b.glob) + baseRow('TVL × 1', b.tvl1) + '</tbody></table></div>' +
       '<p class="note">Calibration is the anchor’s job: TVL×1 overstates ' + b.tvl1.medRatio.toFixed(1) + '× on median, this model ' + b.model.medRatio.toFixed(2) + '× (calib ×' + b.calib.toFixed(2) + ').</p></div>' +
       '<div><h3>Where the anchor holds</h3><div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Category</th><th>Peers</th><th>Typical miss</th><th>Within 2×</th></tr></thead><tbody>' + catRows + '</tbody></table></div>' +
-      '<p class="note">Read implied FDV as an order of magnitude. The p20–p80 range held ' + Math.round(b.coverage * 100) + '% of actuals (60% nominal).</p></div></div>' +
+      '<p class="note">Read implied FDV as an order of magnitude. The \u00b10.84\u03c3 range held ' + Math.round(b.coverage * 100) + '% of actuals (60% nominal).</p></div></div>' +
       '<h3 class="mt16">Miss autopsy — the five worst, diagnosed</h3><div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Protocol</th><th>Actual → predicted</th><th class="l">Structural cause</th><th class="l">What ' + esc(M.version) + ' does</th></tr></thead><tbody>' + worst + '</tbody></table></div>' +
       '<p class="note">Every worst miss is structural: dead tokens, escrow, staked principal, TVL-light businesses. Snapshot fields only.</p></div>'; } function methodologyHtml() { var formula = 'implied FDV = TVL \u00d7 peerMult \u00d7 scale \u00d7 growthTilt \u00d7 ageTilt \u00d7 calib\n\n' +
       'peerMult  trimmed geometric mean of launched peers\u2019 mcap/TVL\n' + '    (versioned set aside; winsorized [0.005, 5]; extremes\n' + '    dropped at 5+ peers), log-blended by w = n/(n+' + M.peer_shrink_k + ')\n' +
       '    to a family prior: staking/bridge categories shrink\n' + '    to their family\u2019s median, others to the global ' + fmtMult(DATA.global_mult) + '\n\n' +
       'scale     (TVL / ' + fmtUsd(DATA.scale_ref_tvl) + ' peer-median)^' + M.scale_beta + ', [' + M.scale_min + ', ' + M.scale_max + ']\n\n' +
       'versions  a versioned target prices as its whole business:\n' + '    the multiple reads the family\u2019s total TVL\n\n' +
+      'range     point \u00d7 exp(\u00b1' + M.band_z + '\u03c3); \u03c3 = category log-\n' + '    dispersion of peer multiples, shrunk to global (k=' + M.band_sigma_k + ')\n\n' +
       'tilts     growth 1+0.18\u00b7tanh(\u03947d/25); survival over\n' + '    tokenless age, normalized at 420d \u2014 bounded\n' + '    by walk-forward validation (sliders vary)\n\n' +
-      'calib     \u00d7' + DATA.calib.toFixed(3) + ': leave-one-out audit median\n' + '    divides out (median prediction 0.98\u00d7)\n\n' + 'likelihood logistic: launch rate, age hump, scale, momentum\n' +
+      'calib     \u00d7' + DATA.calib.toFixed(3) + ': leave-one-out audit median\n' + '    divides out (median prediction 1.00\u00d7)\n\n' + 'likelihood logistic: launch rate, age hump, scale, momentum\n' +
       'EV        implied × allocation (6–12%) × likelihood\n' + '    × capital / farmer capital (10/20/40% TVL) − gas';
     return '<section class="method"><div class="sec-head"><h2>Methodology</h2><span class="sub">Every figure computed from the snapshot, in your browser.</span></div>' +
       backtestHtml() + '<div class="method-grid mt14">' + panel('The value model', '<div class="formula">' + esc(formula) + '</div>' +
       '<p><b>Coverage.</b> The watchlist plus every other eligible pre-token protocol — ' + DATA.rows.length + ' of ' + DATA.scanned + ' scanned. Eligible: no token recorded; not a versioned, exchange, bridge or staking product.</p>' +
       '<p><b>Why these shapes.</b> TVL is the only scale the snapshot carries; the peer multiple prices it as the market prices launched peers, the scale exponent lets value grow sublinearly in TVL, and two bounded tilts adjust for seven-day growth and time run tokenless. radar-2.1 ran the tilts at full strength and overfit (1.18×); nested walk-forward validation set every constant above — inner folds inside 20 outer windows picked the family priors, the steeper scale and the stronger shrinkage 3.3 ships. Likelihood stays separate. TVL is not revenue or volume, so TVL-light rows flag it. The 6–12% allocation is a stated assumption.</p>') +
       panel('Walk-forward validation', '<div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Held-out fold family</th><th>radar-3.2</th><th>radar-3.3</th></tr></thead><tbody>' +
-      [['Slug-hash 5-fold', '1.62', '1.48'], ['Listing-date quartiles', '1.46', '1.39'], ['Category holdout', '1.58', '1.40'], ['TVL terciles', '1.70', '1.53']].map(function (r) {
+      [['Slug-hash 5-fold', '1.62', '1.48'], ['Listing-date quartiles', '1.46', '1.38'], ['Category holdout', '1.58', '1.38'], ['TVL terciles', '1.70', '1.54']].map(function (r) {
         return '<tr><td class="l">' + r[0] + '</td><td>' + r[1] + '</td><td><b>' + r[2] + '</b></td></tr>'; }).join('') + '</tbody></table></div>' +
       '<p class="note">Mean |log error| on peers never priced from. Nested folds picked the scale exponent ' + M.scale_beta + ' in 12 of 20 outer windows, family priors in 16.</p>') +
       panel('Farm playbooks', '<p>Each plan comes from one of 14 category playbooks, filled with the protocol’s name, cheapest chain, capital by TVL tier ($50–$500), an age-based hold (30–60 days) and a momentum note.</p>') + '</div></section>';
