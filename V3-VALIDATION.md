@@ -299,3 +299,119 @@ top-10 line seen 7 Dec), keep v3.1 and let its proven dev record
 stand. Latest safe swap: ~12 Dec 11:00 WAT, so v3.2 can earn its own
 dev rating before the 14 Dec 11:00 WAT close. The Tue 8 Dec rating
 check and Fri 11 Dec decision job carry this logic.
+
+## Validity fix (7 Dec 2026, branch `v3.2-validity-fix`)
+
+v3.1's dev grade finished `valid: 0`, `passed=false`,
+`prize_eligible=false` — an invalid entry takes no reward, so the
+swap question above is superseded: the standing entry cannot be
+kept. This section records the diagnosis, the fix on top of v3.2
+(`5953296`), and the re-verification. Nothing here is submitted;
+the parent agent owns bundling and submission.
+
+### Root cause
+
+Reproduced on the exact v3.1 artifact (worktree at `3572fe8`, program
+run against the sealed snapshot, all seven gate rows checked against
+the produced `/output`): six rows pass, one fails.
+
+| Row | v3.1 result |
+|---|---|
+| dashboard_files | PASS — 3 files, 65,173 bytes, no network refs |
+| board_file | PASS — 198 rows, 333,954 bytes, 198 distinct values |
+| sorted_by_value | PASS — ranks 1..198, non-increasing, 0 ties |
+| coverage | PASS — 40/40 watchlist |
+| farm_steps | PASS — trimmed lengths 114..255 |
+| screenshots | **FAIL — all four 1280×720: short side 720 < 800 floor** |
+| dossier_matches | PASS — rebuild byte-identical, 551,693 bytes |
+
+The gate requires each screenshot's long side ≤1440 and short side
+≥800. v3.1's and v3.2's captures were 1280×720 (long side fine,
+short side 720), so the screenshots row fails on the first image
+(`1-board.jpg`, 103,434 bytes) and the entry is invalid regardless
+of the other six rows. Control: v2 (`ad2f39b`) passes all seven
+rows — its captures are 1440×900 / 1440×1200. No other defect was
+found: coverage, farm-step lengths, value ordering (no ties) and
+the dossier byte-match all hold on both v3.1 and v3.2 as built.
+
+### Fix
+
+- Screenshots retaken as real renders of the shipped v3.2 dashboard
+  (headless Chromium via CDP, PNG capture → JPEG q86): board
+  1440×900 (162,232 B, default state, sandbox in frame), detail
+  1440×1440 (196,019 B, Sentora Curator #1: arithmetic line, $343M,
+  EV sensitivity, breakdown and farm steps 1–3 with cost/time chips
+  in one frame), filtered 1440×1440 (187,864 B, Category Lending
+  (16) with controls, radar map and 8 filtered rows visible),
+  backtest 1440×1200 (140,454 B, KPIs, scatter, baselines and
+  anchor tables). Every image ≤512 KiB, long side ≤1440, short
+  side ≥800.
+- The retake exposed a shipped display bug, fixed in the same
+  commit: the survival-tilt factor bar used a 0–100 scale inside a
+  centred-bar renderer, giving a negative left offset and painting
+  outside its track on 43 of 198 detail views (Sentora: left
+  −21.7%). `factor()` now clamps bar geometry (`Math.max(0, 50−pct)`
+  / `Math.min(pct, 50|100)`) and the survival bar uses centred
+  deviation semantics (`|longMult−1| / 0.15 × 50`), matching the
+  growth/calibration bars. Display only — no model, farm or data
+  code changed.
+- The model is untouched: `board.json` (sha256 `62cdf10c…`) and
+  `data.js` (`309e5d3e…`) from the fixed build are byte-identical
+  to v3.2's, so every held-out number in the 3.2 record above
+  carries over unchanged. Title/README numbers (×3.7, 88%, 0.99×,
+  27%, 65%, Sentora $343,151,974, 198 rows, $2.8B total) verified
+  true of the shipped build.
+
+### Gate evidence (fixed build, exact artifact)
+
+- All seven rows PASS: dashboard_files (3 files, 65,238 B);
+  board_file (198 rows, 339,048 B); sorted_by_value (1..198,
+  non-increasing, 0 ties, top `sentora-curator` $343,151,974);
+  coverage 40/40; farm_steps 114..255; screenshots as above;
+  dossier_matches byte-identical on rebuild with
+  `buildDossier(out, {text_max_bytes: 65536})`, dossier 982,778
+  bytes (cap 1,572,864), text 65,502 of 65,536 bytes, complete —
+  the full dashboard source including `index.html`'s closing lines
+  is judge-visible.
+- Two consecutive program runs byte-identical (board, data,
+  dossier; whole output trees identical).
+- Browser parity probe on the final artifact (headless Chromium,
+  CDP, six drives incl. two details, EV-sorted filter, live tab,
+  backtest): zero console errors (Runtime + Log domains); detail
+  provenance reads "At board weights this matches board.json
+  exactly" for Sentora Curator and RockawayX; board top-3 matches
+  `board.json`; backtest banner ×3.7 / 88% / 0.99× / 27% / 65%
+  with 119 scatter points. Factor-bar geometry probed on three
+  details × six factors: no fill extends outside its track.
+- Python mirror re-run against the fixed board: parity 198/198
+  exact (value + range), calib 1.0973. Fresh fold run preserves
+  the swap-gate ordering in every family (mean |log error|:
+  v3.2 A 1.623 / B 1.459 / C 1.575 / D 1.703 vs v3.1 1.752 /
+  1.627 / 1.661 / 1.868 vs v2-mirror 1.760 / 1.645 / 1.661 /
+  1.880; LOO 1.561 / 0.997× / ×3.71). Small deltas from the
+  published table (e.g. A 1.604) are mirror-harness drift since
+  the 3.2 record; the shipped board is byte-identical, so the
+  shipped model's evidence is unchanged.
+- No wall-clock or random reads in shipped code (grep clean).
+
+### Swap verdict under the gate
+
+**Fixed v3.2 replaces the standing entry.** Standing v3.1 is
+invalid (`valid: 0`) and takes no reward at any dev rating, so
+"keep v3.1" is no longer an option; its dev leg is decided against
+it by the gate itself. Against the v2 fallback (valid, provisional
+92.4923%, 12W/0L): the held-out leg already passed — fixed v3.2
+beats v2 on mean error, calibration and coverage in every fold
+family and presents strictly more judge-visible evidence. Restoring
+v2 would be safer only in one circumstance: if the fixed build
+cannot be submitted in time to earn its own dev rating before the
+14 Dec close (an entry with no complete dev rating enters the
+final at the screening line, while v2's rating is banked). Submit
+the fixed build promptly; if its dev rating then contradicts the
+held-out evidence, v2 remains the fallback while quota and time
+allow. One honest cost: the fixed dossier is 982,778 bytes against
+v2's 837,419, so an exact win-rate tie now breaks to v2 — the
+taller, legible screenshots are worth more than that tie-break.
+Commits: `3b62d79` (fix) on branch `v3.2-validity-fix` from
+`5953296`, plus this record. Local only; nothing pushed or
+submitted by the builder.
