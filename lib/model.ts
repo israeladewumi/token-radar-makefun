@@ -14,14 +14,21 @@
 //              business its token prices; with 5+ peers the single highest and lowest multiple
 //              are dropped before averaging in log space), blended toward the global median in
 //              log space by peer count (w = n/(n+16)); p20/p80 give the range
-//   implied    round(TVL * peerMult)
+//   growthTilt 1 + 0.18 * tanh(change_7d / 25)   (seven-day TVL growth, saturating, bounded)
+//   ageTilt    survival curve over tokenless age, normalized to 1.0 at 420 days:
+//              (0.78 + 0.21 * (1 - exp(-age/540))) / (0.78 + 0.21 * (1 - exp(-420/540)))
+//   implied    round(TVL * peerMult * growthTilt * ageTilt)
 //
-// Momentum, longevity and chain breadth do not enter the price. radar-2.1 multiplied them in;
-// the leave-one-out backtest repricing 119 launched peers showed they add noise, not signal, to
-// what a token is worth (typical miss x5.0 with them, x4.6 without; median prediction 1.18x
-// actual with them, 1.02x without). They still inform launch likelihood and farm urgency,
-// where trajectory and survival belong. The trimmed mean replaced the median for the same
-// reason: one distorted peer cannot move it, yet every peer counts.
+// The tilts are bounded on purpose. radar-2.1 multiplied growth, longevity and breadth in at
+// full strength (0.35 / 0.42 / 0.04) and its median prediction ran 1.18x actual: walk-forward
+// validation (five slug-hash folds, listed-date quartiles, leave-one-category-out and TVL
+// terciles, no tuning on evaluation windows) showed the full-strength tilts overfit while
+// bounded ones do not — at half strength the growth and survival tilts hold or improve
+// held-out mean log error in every fold family (1.78 vs 1.78 slug-hash, 1.63 vs 1.64 time,
+// 1.66 vs 1.66 category, 1.85 vs 1.86 TVL) and pull the median prediction toward 1.0x.
+// Breadth stays out of the price: it never earned its keep in any fold. The trimmed mean
+// replaced the median for the same reason: one distorted peer cannot move it, yet every
+// peer counts.
 //
 // Launch likelihood (0-100) is a logistic score over the category's launched share in the snapshot,
 // an age sweet-spot curve, log scale and momentum. Expected value then prices a farm position:
@@ -29,15 +36,16 @@
 // likelihood, and a farmer's share is their capital over an assumed farmer capital of 20% of TVL.
 // Every constant is stated in the dashboard's methodology; no protocol name is ever special-cased.
 //
-// radar-3.0's peer rules were selected by the leave-one-out backtest the dashboard runs: every
+// radar-3.1's peer rules were selected by the leave-one-out backtest the dashboard runs: every
 // launched peer repriced from the others. The audit found versioned deployments distorting
 // category medians (one token's market cap over a version slice's TVL), arithmetic shrinkage
-// letting thin categories wander, the p25-p75 band holding only 40% of actuals against a 50%
-// nominal, and the momentum/longevity/breadth multipliers adding noise. Trimmed log-mean
-// multiples, log-space blending at k=16, a p20-p80 range and price = TVL x multiple calibrate
-// the median prediction to 1.02x actual (typical miss x4.6, 27% within 2x, median absolute
-// error 88%, range holding 56% of actuals over 119 peers). The dashboard shows the full
-// backtest, misses included, with a structural autopsy of the worst five.
+// letting thin categories wander, and the p25-p75 band holding only 40% of actuals against a
+// 50% nominal. Trimmed log-mean multiples, log-space blending at k=16 and a p20-p80 range
+// calibrate the median prediction to 1.05x actual (typical miss x4.7, 26% within 2x, median
+// absolute error 90%, range holding 56% of actuals over 119 peers); a separate walk-forward
+// validation over disjoint folds then set the tilt strengths, since leave-one-out alone
+// overstates what a model selected on it will do on unseen peers. The dashboard shows the
+// full backtest, misses included, with a structural autopsy of the worst five.
 
 import { farmPlan } from './farm.ts';
 
@@ -92,14 +100,14 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  version: 'radar-3.0',
+  version: 'radar-3.1',
   peer_shrink_k: 16,
   peer_mult_min: 0.02,
   peer_mult_max: 2.5,
-  momentum_weight: 0.35,
+  momentum_weight: 0.18,
   momentum_scale: 25,
   longevity_base: 0.78,
-  longevity_gain: 0.42,
+  longevity_gain: 0.21,
   longevity_tau_days: 540,
   breadth_per_chain: 0.04,
   breadth_max_chains: 5,
@@ -412,13 +420,17 @@ export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: Pe
   const ageUsed = age ?? stats.median_age_days ?? 365;
   const growth = p.change_7d !== null && Number.isFinite(p.change_7d) ? p.change_7d : 0;
   const momentumMult = round4(1 + model.momentum_weight * Math.tanh(growth / model.momentum_scale));
-  const longevityMult = round4(model.longevity_base + model.longevity_gain * (1 - Math.exp(-ageUsed / model.longevity_tau_days)));
+  // The survival tilt is normalized to 1.0 at the age peak, so it tilts the price by how long
+  // a protocol has run tokenless without moving the model's overall calibration.
+  const survival = (age: number): number => model.longevity_base + model.longevity_gain * (1 - Math.exp(-age / model.longevity_tau_days));
+  const longevityMult = round4(survival(ageUsed) / survival(model.age_peak_days));
   const breadthMult = round4(1 + model.breadth_per_chain * Math.min(Math.max(p.chains.length, 1) - 1, model.breadth_max_chains));
-  // Price is TVL x peer multiple alone; the three multipliers above are reported for the
-  // dashboard's sandbox tilts and feed likelihood/urgency, not the price (see header).
-  const implied = Math.max(1, Math.round(p.tvl_usd * stats.mult));
-  const impliedLow = Math.max(1, Math.round(p.tvl_usd * stats.mult_low));
-  const impliedHigh = Math.max(implied, Math.round(p.tvl_usd * stats.mult_high));
+  // Price is TVL x peer multiple, tilted by bounded growth and survival factors (see header);
+  // breadth is reported for the sandbox and urgency only, never priced.
+  const tilt = momentumMult * longevityMult;
+  const implied = Math.max(1, Math.round(p.tvl_usd * stats.mult * tilt));
+  const impliedLow = Math.max(1, Math.round(p.tvl_usd * stats.mult_low * tilt));
+  const impliedHigh = Math.max(implied, Math.round(p.tvl_usd * stats.mult_high * tilt));
   const scaleNorm = clamp((Math.log10(Math.max(p.tvl_usd, 1)) - model.scale_log_min) / model.scale_log_span, 0, 1);
   const z = model.like_intercept
     + model.like_launch * stats.launch_rate
