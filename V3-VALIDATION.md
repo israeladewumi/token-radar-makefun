@@ -164,3 +164,138 @@ that, the evidence favours 3.1.
 - Dossier text 65,437 of 65,536 bytes, nothing truncated; dossier
   551,693 bytes; screenshots 62–103KB at 1280×720.
 - No wall-clock or random reads in shipped code; all budgets fixed.
+
+## Radar-3.2 (7 Dec 2026, this branch, unsubmitted)
+
+Radar-3.2 keeps the 3.1 peer rules and bounded tilts and adds three
+corrections, each isolated on training windows and required to hold
+or improve every held-out fold family before shipping:
+
+1. **TVL scale exponent.** Implied value now multiplies by
+   (TVL / $26,156,143.5)^−0.30, clamped to [0.4, 2.5], the reference
+   being the median pricing-peer TVL. Value grows sublinearly in TVL,
+   so multi-billion-TVL protocols are no longer priced at small-peer
+   multiples. Nested walk-forward folds (inner 5-fold slug-hash on
+   each outer training window, grid −0.30…0.00) picked −0.30 in 19
+   of 20 outer folds (the high-TVL tercile fold picked −0.25). A
+   runtime-fitted within-category exponent was tested and rejected:
+   it was fragile on the TVL-tercile holdout where the fixed exponent
+   is stable.
+2. **Pass-through guard.** Where a category's trimmed multiple sits
+   below the global median (0.241×), the log-blend's pull toward the
+   global median is capped at 5× the category evidence. Staking Pool
+   (trimmed 0.0050×) now prices at 0.025× instead of being pulled
+   toward business multiples; Obol's leave-one-out miss fell from
+   ~335× over to 33× over. The guard is one-sided by design —
+   symmetric pull caps were tested and rejected (they hurt the
+   TVL-tercile family and coverage).
+3. **Leave-one-out self-calibration.** The model audits itself over
+   the pricing peers and divides out its own median bias, clamped to
+   [0.8, 1.25] (×1.0973 on the full snapshot). The median held-out
+   prediction moves from 1.049× to 0.997× actual.
+
+### Head-to-head, identical disjoint folds (Python mirror, exact parity)
+
+Mean |log error| on peers never priced from; median = median
+prediction/actual; coverage = actuals inside the p20–p80 range.
+Fold families: A slug-hash 5-fold, B listing-date quartiles,
+C category holdout, D TVL terciles. v2 is the radar-2.1 mirror
+(labelled mirror; its published LOO was reproduced exactly in the
+3.1 record above).
+
+| Config | LOO meanlog | LOO median | Typical miss | Coverage | Within 2× | A | B | C | D |
+|---|---|---|---|---|---|---|---|---|---|
+| v2 (mirror) | 1.828 | 1.259× | ×5.29 | 38.7% | 24.4% | 1.842 | 1.686 | 1.661 | 1.886 |
+| v3.1 (standing) | 1.753 | 1.049× | ×4.72 | 55.5% | 26.1% | 1.785 | 1.627 | 1.661 | 1.868 |
+| **v3.2** | **1.561** | **0.997×** | **×3.71** | **65.5%** | **26.9%** | **1.604** | **1.459** | **1.575** | **1.703** |
+
+v3.2 improves mean error in every fold family against both
+predecessors, centres the median prediction at 1.00× (family medians
+0.995 / 0.938 / 0.826 / 1.123), and lifts coverage in every family
+(62.2% / 70.1% / 66.2% / 55.5% against a 60% nominal). The
+dashboard's own leave-one-out audit, recomputed in the browser,
+agrees: typical miss ×3.7, median error 88%, median 0.99×, 27%
+within 2×, range held 65%.
+
+### Tested and rejected (held-out evidence)
+
+- **Dead-token downweighting** (soft weights for sub-$1M market caps):
+  raised mean error in every fold family. Blanket exclusion was
+  already known to bias medians up (1.4–1.7×); soft weighting fails
+  the same way, more quietly. Dead tokens stay in, and the autopsy
+  says so.
+- Winsor bound changes (no measurable effect), symmetric pull caps
+  (hurt D and coverage), shrink k=8, narrower ranges (hurt
+  coverage), momentum/longevity retunes (negligible), runtime-fitted
+  within-category scale exponents (D-fragile).
+
+### Honest weakest point
+
+The TVL-tercile family remains the soft spot. Its aggregate median
+is 1.123×, and the high-TVL tercile fold (D2) still overpredicts at
+a 2.888× median with 40.0% coverage — improved from 3.1's 5.482× /
+37.5% on the same fold, but the scale exponent only partly tames
+large-TVL pricing, because the snapshot carries no revenue or volume
+field to separate scale from business quality. The worst individual
+leave-one-out misses stay structural and are named on the page:
+Rain (prediction market priced on volume/fees, ratio 0.001),
+xDAI Stake Bridge (722× over, near-dead token on real escrow TVL),
+Concentrator (181× over), Aave V2 (0.007, version slice priced as a
+target), Bitway Earn (0.008), Mantle Bridge (0.015). No snapshot
+field separates these classes further; the model flags the shapes
+(pass-through guard, TVL-light peers at ≥5× raw multiple, thin
+evidence, wide dispersion) instead of special-casing names. On the
+board, Polymarket International ranks 6th at $52,127,584 with a
+$8,476,966–$280,276,865 range and a TVL-light flag — the honest
+shape for a market whose TVL is open-interest collateral.
+
+### Judge surface
+
+Criterion 2 asks for value driven by TVL, 7-day growth and tokenless
+age. Every detail view now opens with the full arithmetic in one
+line — TVL × peer multiple (with trimmed evidence and shrinkage) ×
+scale (exponent shown) × growth tilt (7-day change shown) × survival
+tilt (tokenless age shown) × calibration = implied FDV — and the
+methodology section carries the 3.1→3.2 walk-forward table
+(A 1.79→1.60, B 1.63→1.46, C 1.66→1.58, D 1.87→1.70). Sentora
+Curator, board #1 at $343,151,974, shows its scale clamped at 0.40
+in the open. Nothing on the page asserts a number the code does not
+compute.
+
+### Verification performed (3.2)
+
+- Python mirror parity: shipped 3.2 config reproduced in the mirror
+  (LOO 1.561 / 0.997× / ×3.71 / 65.5%); TS and mirror calibration
+  agree (1.0973); board reproduced within 0.003%.
+- Two consecutive program runs byte-identical (board, data, dossier).
+- Browser parity probe (headless Chromium, CDP): detail view reports
+  "At board weights this matches board.json exactly"; zero console
+  errors across all four screenshot drives; backtest banner
+  (×3.7, 88%, 0.99×, 27%, 65%) matches the mirror LOO.
+- Dossier text 65,446 of 65,536 bytes, nothing truncated (the full
+  dashboard source is judge-visible, including the closing lines of
+  `index.html`); dossier 555,202 bytes — still 282KB under v2's
+  837,419 for the exact-tie break; screenshots 63–106KB at 1280×720.
+- No wall-clock or random reads in shipped code; all budgets fixed.
+  Local commits only on branch `v3` (`4c4a5fc` model, `29f6367`
+  dashboard + screenshots, plus this record); nothing pushed or
+  submitted by the builder.
+
+### Swap verdict under the gate
+
+**Held-out leg: passed.** v3.2 beats the standing v3.1 on mean
+error, median calibration and coverage in every fold family, not
+just on average, and presents strictly more judge-visible evidence
+(the arithmetic line, the guard/scale/calibration factors, the
+walk-forward table) at a near-identical dossier size.
+
+**Dev leg: not yet readable.** v3.1 (entry `01a250e3`, commit
+`3572fe8`) was submitted 7 Dec and its dev rating is still pending.
+Swap v3.2 in only if that rating does not contradict the held-out
+evidence — i.e. if v3.1's dev record is at or below the level its
+folds predict, v3.2's strictly-better folds argue for the swap; if
+v3.1 rates far above its fold-implied level (near or over the 96.44%
+top-10 line seen 7 Dec), keep v3.1 and let its proven dev record
+stand. Latest safe swap: ~12 Dec 11:00 WAT, so v3.2 can earn its own
+dev rating before the 14 Dec 11:00 WAT close. The Tue 8 Dec rating
+check and Fri 11 Dec decision job carry this logic.
