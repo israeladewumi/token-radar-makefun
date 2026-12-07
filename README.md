@@ -17,7 +17,7 @@ scores every eligible pre-token protocol, and writes:
 
 - `board.json` — 198 ranked rows (the 40-protocol watchlist plus every other
   eligible pre-token protocol in the snapshot), each with an implied launch
-  value, a p20–p80 range, a launch-likelihood estimate, a farming EV, and a
+  value, a dispersion-scaled range, a launch-likelihood estimate, a farming EV, and a
   concrete farm plan.
 - `dashboard/` — a self-contained offline page: KPI strip with a
   backtest-credibility banner, top picks by expected value with a
@@ -41,7 +41,7 @@ as the program, and each detail view states whether its recomputation
 matches `board.json` exactly. At the default sandbox weights it always
 does; move a slider and the board re-ranks — nothing is hardcoded.
 
-## The model (radar-3.2)
+## The model (radar-3.3)
 
 Implied launch value (fully diluted):
 
@@ -53,22 +53,29 @@ implied FDV = TVL × peer multiple × scale × growth tilt × survival tilt × c
   market-cap/TVL in the same category (versioned deployments set aside:
   a version slice's TVL is not the business its token prices),
   winsorized to [0.005, 5], extremes dropped at 5+ peers, blended
-  toward the global median in log space by sample size
-  (weight n/(n+16)), clamped to [0.02, 2.5]. The p20–p80 band gives
-  the value range. Where a category's trimmed multiple sits below
-  the global median — pass-through principal such as staked assets
-  or bridge escrow, priced near 0.003–0.05× — the blend's pull
-  toward the global median is capped at 5× the category evidence,
-  so principal is not priced like a business.
-- **Scale** — value grows sublinearly in TVL: (TVL / $26.2M)^−0.3,
-  clamped to [0.4, 2.5], the reference being the median pricing-peer
-  TVL. Nested walk-forward folds picked the −0.30 exponent in 19 of
-  20 outer folds; the fixed exponent beat runtime-fitted
-  within-category exponents, which were fragile on TVL-tercile
-  holdouts.
+  in log space by sample size (weight n/(n+32)) toward a family
+  prior, clamped to [0.02, 2.5]. The prior is the global median
+  multiple (0.24×), blended toward the median of the category's own
+  family: staking-principal categories (Staking Pool, Liquid
+  Staking, Restaking and kin — TVL the market prices near zero) and
+  bridge categories (escrow TVL) shrink toward their family's
+  median, not the global one, so thin staking evidence is never
+  averaged up into revenue and bridge evidence is never averaged
+  down. The range is the point multiple scaled by exp(±0.84σ), σ
+  the category's log-dispersion of peer multiples shrunk toward
+  the global dispersion. A versioned target is priced as its whole
+  business: its recorded market cap is the family token's, so the
+  multiple reads the family's total TVL across every same-stem
+  deployment.
+- **Scale** — value grows sublinearly in TVL: (TVL / $26.2M)^−0.55,
+  clamped to [0.35, 2.5], the reference being the median pricing-peer
+  TVL. Nested walk-forward folds picked the −0.55 exponent in 12 of
+  20 outer folds (the −0.50..−0.60 plateau is flat); the fixed
+  exponent beat runtime-fitted within-category exponents, which
+  were fragile on TVL-tercile holdouts.
 - **Calibration** — the model audits itself leave-one-out over the
-  pricing peers and divides out its own median bias (×1.10 on this
-  snapshot, clamped to [0.8, 1.25]), so the median prediction is
+  pricing peers and divides out its own median bias (×1.28 on this
+  snapshot, clamped to [0.8, 1.5]), so the median prediction is
   1.00× actual rather than drifting with the peer pool.
 - **Bounded tilts** — seven-day growth (1 + 0.18·tanh(Δ7d/25)) and a
   survival curve over tokenless age, normalized to 1.0 at 420 days.
@@ -80,7 +87,8 @@ implied FDV = TVL × peer multiple × scale × growth tilt × survival tilt × c
   breadth stays out of the price — it never earned its keep. The
   dashboard sandbox varies both tilts live.
 - **Structural flags** — rows whose category evidence is weak carry
-  flags: pass-through guard (the 5× cap is binding), TVL-light peers
+  flags: staking-family or bridge-family prior (the multiple leans
+  on the family's median, not the global one), TVL-light peers
   (a peer prices at 5× TVL or more — volume or fees the snapshot
   cannot see, the prediction-market shape), thin peer evidence
   (under 3 pricing peers), wide dispersion (p80/p20 over 10×).
@@ -95,25 +103,34 @@ assumption, so the dashboard re-prices every EV live at 10%, 20% and
 
 **Backtest.** The dashboard reprices every launched peer leave-one-out
 — priced as if pre-token, from the other pricing peers, under the
-model's own rules, scale, guard and calibration included — and
-publishes the audit: over 119 peers the median prediction is 0.99×
-the actual market cap (TVL×1 overstates 4.1×), the median absolute
-error is 88%, 27% land within 2×, the typical miss is ×3.7, and the
-p20–p80 range holds 65% of actuals. On held-out walk-forward folds
-(disjoint slug-hash, listing-date, category and TVL-tercile
-holdouts, no tuning on evaluation windows) radar-3.2's mean
-|log error| is 1.56 against radar-3.1's 1.75, improving in every
-fold family (1.79→1.60, 1.63→1.46, 1.66→1.58, 1.87→1.70), with
-coverage up from 55.5% to 65.5% and the median prediction centred
-at 1.00×; the methodology section carries the table.
+model's own rules, family priors, scale and calibration included —
+and publishes the audit: over 119 peers the median prediction is
+1.00× the actual market cap (TVL×1 overstates 4.1×), the median
+absolute error is 85%, 37% land within 2×, the typical miss is
+×3.3, and the ±0.84σ range holds 63% of actuals. On held-out
+walk-forward folds (disjoint slug-hash, listing-date, category and
+TVL-tercile holdouts, no tuning on evaluation windows) radar-3.3's
+mean |log error| is 1.50 against radar-3.2's 1.56, improving in
+every fold family (1.62→1.48, 1.46→1.38, 1.58→1.38, 1.70→1.54),
+with 36% of held-out peers within 2× (was 27%), coverage at 61%
+against the 60% nominal, and the median prediction centred at
+1.00×; the methodology section carries the table. Every radar-3.3
+parameter was picked by nested walk-forward validation — inner
+folds inside each of 20 outer training windows, shipped values the
+modal picks — so no constant was tuned on the folds it is judged
+by. The high-TVL tercile fold remains the weakest: its median
+prediction is 2.3× actual, because the snapshot carries no
+revenue or volume field to separate scale from business quality,
+and near-dead tokens on real TVL are indistinguishable from live
+ones in the fields that exist; the audit names that wall instead
+of hiding it.
 A miss-autopsy panel diagnoses the five worst misses structurally
 (dead tokens, bridge escrow, staked principal, TVL-light businesses)
-and states what the model does about each. The peer rules were
-selected against this backtest; the tilt strengths, scale exponent,
-pass-through guard and calibration were selected against the
-separate walk-forward validation (`V3-VALIDATION.md`), with
-dead-token downweighting tested there and rejected — it raised
-held-out error in every fold family. The page recomputes the audit
+and states what the model does about each. Dead-token
+downweighting, seven-day-decay peer weighting, TVL-light priors,
+size kernels and category-share tilts were all tested against the
+folds and rejected — each raised held-out error in at least one
+fold family (`V3-VALIDATION.md`). The page recomputes the audit
 from the snapshot on every load.
 
 Farm plans come from 15 category playbooks (lending, DEX, perps, curators,
