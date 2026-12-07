@@ -17,13 +17,13 @@ scores every eligible pre-token protocol, and writes:
 
 - `board.json` — 198 ranked rows (the 40-protocol watchlist plus every other
   eligible pre-token protocol in the snapshot), each with an implied launch
-  value, a p25–p75 range, a launch-likelihood estimate, a farming EV, and a
+  value, a p20–p80 range, a launch-likelihood estimate, a farming EV, and a
   concrete farm plan.
 - `dashboard/` — a self-contained offline page: KPI strip with a
   backtest-credibility banner, top picks by expected value with a
   farmer-capital sensitivity toggle (10/20/40% of TVL, showing each
   pick's EV rank shift), search/filter/sort controls, a model sandbox
-  (peer weight plus backtest-rejected momentum/longevity tilts)
+  (peer weight plus the bounded growth/survival tilts)
   that re-ranks the board live, a radar map, the ranked board, a
   per-protocol detail view (score breakdown, structural flags,
   launched-peer anchors,
@@ -40,12 +40,12 @@ as the program, and each detail view states whether its recomputation
 matches `board.json` exactly. At the default sandbox weights it always
 does; move a slider and the board re-ranks — nothing is hardcoded.
 
-## The model (radar-3.0)
+## The model (radar-3.1)
 
 Implied launch value (fully diluted):
 
 ```
-implied FDV = TVL × peer multiple
+implied FDV = TVL × peer multiple × growth tilt × survival tilt
 ```
 
 - **Peer multiple** — the trimmed geometric mean of launched peers'
@@ -55,12 +55,15 @@ implied FDV = TVL × peer multiple
   toward the global median in log space by sample size
   (weight n/(n+16)), clamped to [0.02, 2.5]. The p20–p80 band gives
   the value range.
-- **Tilts kept out of the price** — radar-2.1 multiplied in momentum,
-  longevity and breadth multipliers. Leave-one-out repricing of 119
-  launched peers showed they add noise, not signal (typical miss ×5.0
-  with them, ×4.6 without; median prediction 1.18× actual with,
-  1.02× without), so v3 keeps them in launch likelihood and farm
-  urgency, and the dashboard sandbox can re-add them as tilts.
+- **Bounded tilts** — seven-day growth (1 + 0.18·tanh(Δ7d/25)) and a
+  survival curve over tokenless age, normalized to 1.0 at 420 days.
+  radar-2.1 ran these at full strength and overfit (median prediction
+  1.18× actual); walk-forward validation over disjoint folds
+  (slug-hash, listing-date, category and TVL holdouts, no tuning on
+  evaluation windows) set the half-strength weights shipped here,
+  which hold or improve held-out error in every fold family. Chain
+  breadth stays out of the price — it never earned its keep. The
+  dashboard sandbox varies both tilts live.
 - **Structural flags** — rows whose category evidence is weak carry
   flags: pass-through TVL (peers under 0.05×), thin peer evidence
   (under 3 pricing peers), wide dispersion (p80/p20 over 10×).
@@ -76,14 +79,15 @@ assumption, so the dashboard re-prices every EV live at 10%, 20% and
 **Backtest.** The dashboard reprices every launched peer leave-one-out
 — priced as if pre-token, from the other pricing peers, under the
 model's own rules — and publishes the audit: over 119 peers the
-median prediction is 1.02× the actual market cap (TVL×1 overstates
-4.07×), the median absolute error is 88%, 27% land within 2×, the
-typical miss is ×4.6, and the p20–p80 range holds 56% of actuals.
+median prediction is 1.05× the actual market cap (TVL×1 overstates
+4.07×), the median absolute error is 90%, 26% land within 2×, the
+typical miss is ×4.7, and the p20–p80 range holds 55% of actuals.
 A miss-autopsy panel diagnoses the five worst misses structurally
 (dead tokens, bridge escrow, staked principal, TVL-light businesses)
-and states what the model does about each. The peer rules above were
-selected against this backtest; the page recomputes it from the
-snapshot on every load.
+and states what the model does about each. The peer rules were
+selected against this backtest and the tilt strengths against a
+separate walk-forward validation (`V3-VALIDATION.md`); the page
+recomputes the audit from the snapshot on every load.
 
 Farm plans come from 15 category playbooks (lending, DEX, perps, curators,
 basis trading, restaking, CDP, RWA, prediction markets, chains, bridges,

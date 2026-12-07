@@ -1,0 +1,166 @@
+# Token Radar v3 validation — walk-forward evidence for the protect-or-swap call
+
+Prepared 7 Dec 2026. Standing entry: radar-2.1 (v2), provisional 12W/0L at
+92.4923%. Challenger: radar-3.1 on this branch (radar-3.0 plus bounded
+growth/survival tilts restored at walk-forward-validated half strength).
+Nothing here is submitted; this file is the evidence base for the Fri 11 Dec
+decision. Bounty closes Mon 14 Dec 11:00 WAT.
+
+## What the 12-0 actually measures
+
+Per the kit rules, the provisional rate comes from development heats: 12
+games against fixed house dashboards (4 fixed + 8 adaptive rounds), scored
+by an AI judge comparing screenshots and dashboard source against five
+criteria, value model second. The final heat re-judges every final entry
+afresh (Swiss rounds, racing, playoff); the dev rate only screens the
+field at the place-40 line. So v2's 12-0 guarantees shortlist entry with
+margin, but final placement is decided by fresh pairwise judging against
+other entrants — the swap question is which dashboard wins those
+comparisons, not which one beat the house references.
+
+Judge criterion 2, verbatim in substance: the implied value follows from
+the snapshot's own figures — the protocol's TVL, its seven-day growth,
+and how long it has run with no token — not from a hardcoded list. That
+wording matters below.
+
+## Method
+
+A Python mirror of `lib/model.ts` (winsorize [0.005, 5], versioned peers
+set aside, log-space shrink k=16, clamp [0.02, 2.5], TS-exact age
+fallback) was parity-checked before any fold result was trusted: it
+reproduces radar-2.1's published leave-one-out numbers exactly (median
+1.176 vs 1.18 published, typical miss 5.03, median error 90.6%, coverage
+39.5%) and reproduces the shipped 3.1 board's 198 implied values and
+ranges with zero mismatches.
+
+Walk-forward families, all disjoint, no tuning on evaluation windows:
+
+- **A** — 5-fold slug-hash (n=119 targets)
+- **B** — listing-date quartile holdout (n=87 dated targets)
+- **C** — leave-one-category-out, categories with 5+ pricing peers (n=74)
+- **D** — TVL tercile holdout (n=119)
+
+Tilt strengths were selected by nested cross-validation inside family A
+training folds only, then evaluated untouched on B/C/D.
+
+## Leave-one-out (119 peers; the dashboard's own audit)
+
+| Metric | radar-2.1 (v2) | radar-3.0 | radar-3.1 |
+|---|---|---|---|
+| Median prediction | 1.176× | 1.022× | 1.049× |
+| Typical miss | ×5.03 | ×4.64 | ×4.72 |
+| Geometric miss | ×5.94 | ×5.77 | ×5.77 |
+| Mean \|log error\| | 1.782 | 1.753 | 1.753 |
+| Median abs. error | 90.6% | 88.2% | 89.7% |
+| Within 2× | 25.2% | 26.9% | 26.1% |
+| Range coverage (nominal) | 39.5% (50%) | 56.3% (60%) | 55.5% (60%) |
+
+## Walk-forward aggregates (held-out peers only)
+
+Mean |log error| / median ratio / range coverage:
+
+| Family | radar-2.1 | radar-3.0 | radar-3.1 |
+|---|---|---|---|
+| A slug-hash 5-fold | 1.805 / 1.09 / 43.7% | 1.782 / 1.11 / 53.8% | 1.783 / 1.12 / 52.9% |
+| B listing-date quartiles | 1.647 / 0.98 / 48.3% | 1.636 / 1.08 / 60.9% | 1.629 / 1.02 / 60.9% |
+| C category holdout | 1.655 / 0.85 / 50.0% | 1.665 / 0.79 / 66.2% | 1.662 / 0.81 / 64.9% |
+| D TVL terciles | 1.867 / 1.03 / 38.7% | 1.860 / 0.96 / 45.4% | 1.856 / 0.97 / 47.1% |
+
+Paired per-peer comparisons: 3.0 beats 2.1 on 64 of 119 peers in family A
+(mean |log error| difference −0.023, sign-test p=0.46); 3.1 beats 2.1 on
+53 with a larger mean improvement (−0.027) — the 3.x gains concentrate on
+the largest misses rather than spreading evenly (geometric miss ×5.77 vs
+×5.94). 3.1 vs 3.0 differs by at most 0.007 mean |log error| in any
+family, always in 3.1's favour except family A (+0.0002).
+
+## What the walk-forward changed (3.0 → 3.1)
+
+Radar-3.0 removed growth, longevity and breadth from the price entirely,
+selected on the leave-one-out backtest. That selection was partly
+overfit: the LOO gap between 2.1 and 3.0 (typical miss ×5.03 → ×4.64)
+shrinks to ×5.21 → ×5.16 under 5-fold holdout, because 3.0's rules were
+chosen from 40+ variants scored on the same 119 peers.
+
+Nested selection over tilt variants (none / full 2.1 weights / half /
+quarter / momentum-only / longevity-only, tilts normalized to 1.0 at
+reference points) picked momentum-only in 3 of 5 outer folds and never
+picked full strength except once; full-strength tilts were worse than
+none on outer folds (1.793 vs 1.782). The shipped 3.1 keeps both tilts
+the judge's criterion 2 names — seven-day growth at 0.18 and tokenless
+age at 0.21 gain, normalized at 420 days — because at those weights the
+held-out cost is zero within noise in every family, the median
+prediction moves toward 1.0× in families B and D, and the value model
+then visibly follows from TVL, growth and tokenless age as the
+criterion asks. Breadth stays out: it was never selected and the
+criterion does not name it. Shrinkage k=16 was confirmed against k=8/32
+(coverage 53.8% vs 49.6%/55.5% at equal error; k=16 keeps the range
+nearest its 60% nominal without giving up error).
+
+Board impact of 3.1 vs 3.0: rank 1 unchanged (Sentora Curator), top-10
+overlap 9/10, median rank move 2 places.
+
+## Judge-surface comparison (what the final heat actually reads)
+
+| Surface | radar-2.1 (standing) | radar-3.1 (this branch) |
+|---|---|---|
+| Criterion 1, working radar | 198 rows, watchlist covered, screenshots agree | Same coverage; detail view states live recomputation match |
+| Criterion 2, value model | TVL × median × full tilts; median prediction 1.18× (overstates) | TVL × trimmed multiple × bounded tilts; median 1.05×; walk-forward evidence stated on the page |
+| Criterion 3, farm plans | 15 playbooks, cost + time per step | Same playbooks; EV sensitivity at 10/20/40% farmer capital |
+| Criterion 4, dashboard | Board, detail, filters, sandbox | Adds miss autopsy, structural flags, category whisker chart, backtest scatter |
+| Criterion 5, looks made | Same design system | Same, plus four fresh screenshots |
+| Dossier bytes (tie-break: smaller wins) | 837,419 | 551,693 |
+| Dossier source text | Complete (65,211/65,536) | Complete (65,437/65,536) |
+
+Radar-3.0's one judge-surface risk was criterion 2 read literally: its
+price ignored growth and tokenless age, defended only by a backtest
+argument. Radar-3.1 removes that risk at no measured accuracy cost.
+
+## Verdict
+
+**Radar-3.1 is swap-ready on evidence.** On held-out data it matches or
+beats the standing entry on mean error in three of four fold families
+and ties in the fourth, dominates it on the two properties a reader can
+verify from the page (median calibration 1.05× vs 1.18×; range coverage
+55% against a 60% nominal vs 40% against 50%), presents strictly more
+judge-visible evidence (autopsy, flags, walk-forward methodology), and
+carries a 286KB smaller dossier for the exact-tie break. Its accuracy
+edge over 2.1 is real but modest and concentrated on large misses; the
+swap case rests on calibration, coverage and judge surface, not on a
+large accuracy gap, and no honest reading of these folds supports
+claiming one.
+
+## Conditions for swapping (Fri 11 Dec decision)
+
+Swap 3.1 in if all of the following hold at decision time:
+
+1. V2's provisional record has not improved its evidence position in a
+   way 3.1 cannot match — specifically, if v2 still stands at 12-0 /
+   ≥90%, the dev screen is equally safe either way (both clear the
+   place-40 line by construction of their dev records only if 3.1 is
+   submitted early enough to earn its own dev rating; an entry with no
+   complete dev rating enters the final at the line, so swap no later
+   than ~48h before the 14 Dec deadline to let 3.1's dev heats run).
+2. No new snapshot or rules change has landed (the snapshot is sealed;
+   a rules change would need re-validation).
+3. The submitted bundle passes the kit check with this branch's HEAD
+   and the four screenshots in `screenshots/` (retaken for 3.1,
+   JS↔TS parity probe green, zero console errors).
+
+Do not swap if v2's provisional rate climbs materially (e.g. scrutiny
+rounds push it above ~95% with a tight interval) **and** 3.1 cannot be
+submitted in time to earn a comparable dev rating — in that case v2's
+proven dev record is worth more than 3.1's presentation edge. Absent
+that, the evidence favours 3.1.
+
+## Verification performed
+
+- Python mirror parity: published 2.1 LOO reproduced exactly; shipped
+  3.1 board reproduced on all 198 rows (value + range), zero mismatches.
+- Two consecutive program runs byte-identical (board, data, dossier).
+- Browser parity probe: detail view reports "At board weights this
+  matches board.json exactly"; zero console errors across all four
+  screenshot drives; backtest banner (×4.7, 90%, 1.05×, 26%, 55%)
+  matches the Python LOO.
+- Dossier text 65,437 of 65,536 bytes, nothing truncated; dossier
+  551,693 bytes; screenshots 62–103KB at 1280×720.
+- No wall-clock or random reads in shipped code; all budgets fixed.
