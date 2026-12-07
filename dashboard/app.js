@@ -12,9 +12,9 @@
   var peerByCat = {}; DATA.peers.forEach(function (s) { peerByCat[s.category] = s; }); function statsFor(row) { var key = row.category || 'Uncategorised';
     return peerByCat[key] || { category: key, total: 0, launched: 0, launch_rate: 0, peers: 0, median: null, mult: DATA.global_mult, mult_low: DATA.global_mult, mult_high: DATA.global_mult, median_age_days: null };
   } function ageHump(age) { var d = Math.log(Math.max(age, 7)) - Math.log(M.age_peak_days); return Math.exp(-(d * d) / (2 * M.age_spread * M.age_spread));
-  } function scoreRow(row, weights) { var w = weights || { peer: 1, mom: 0, long: 0 }; var st = statsFor(row); var ageUsed = row.age_days !== null && row.age_days !== undefined ? row.age_days : (st.median_age_days !== null ? st.median_age_days : 365);
+  } function scoreRow(row, weights) { var w = weights || { peer: 1, mom: 1, long: 1 }; var st = statsFor(row); var ageUsed = row.age_days !== null && row.age_days !== undefined ? row.age_days : (st.median_age_days !== null ? st.median_age_days : 365);
     var growth = row.change_7d !== null && row.change_7d !== undefined ? row.change_7d : 0; var momMult = round4(1 + M.momentum_weight * Math.tanh(growth / M.momentum_scale));
-    var longMult = round4(M.longevity_base + M.longevity_gain * (1 - Math.exp(-ageUsed / M.longevity_tau_days)));
+    var sv = function (a) { return M.longevity_base + M.longevity_gain * (1 - Math.exp(-a / M.longevity_tau_days)); }; var longMult = round4(sv(ageUsed) / sv(M.age_peak_days));
     var breadthMult = round4(1 + M.breadth_per_chain * Math.min(Math.max(row.chains.length, 1) - 1, M.breadth_max_chains)); var rest = Math.pow(momMult, w.mom) * Math.pow(longMult, w.long);
     var implied = Math.max(1, Math.round(row.tvl_usd * Math.pow(st.mult, w.peer) * rest)); var impliedLow = Math.max(1, Math.round(row.tvl_usd * Math.pow(st.mult_low, w.peer) * rest));
     var impliedHigh = Math.max(implied, Math.round(row.tvl_usd * Math.pow(st.mult_high, w.peer) * rest)); var scaleNorm = clamp((Math.log10(Math.max(row.tvl_usd, 1)) - M.scale_log_min) / M.scale_log_span, 0, 1);
@@ -36,22 +36,25 @@
       within2: ratios.filter(function (x) { return x >= 0.5 && x <= 2; }).length / rows.length, medRatio: pctile(ratios.slice().sort(function (a, b) { return a - b; }), 0.5),
       rho: spearman(rows.map(function (r) { return r[key]; }), rows.map(function (r) { return r.actual; }))
     }; } function btCause(r) { var c = r.cat || ''; if (VERSIONED.test(r.name)) return ['Version slice', 'Set aside from pricing peers; shown only as a target.'];
-    if (r.actual < 1e6) return ['Dead token', 'No field records a death. Kept in the pool — excluding dead peers biased medians up (tested).'];
+    if (r.actual < 1e6) return ['Dead token', 'No field records a death; kept — excluding them biased medians up (tested).'];
     if (/bridge/i.test(c)) return ['Bridge escrow', 'Escrow is not a business; bridges are board-ineligible.'];
     if (/staking|restak/i.test(c) || r.actual / r.tvl < 0.01) return ['Pass-through principal', 'Principal is not revenue; rows carry a pass-through flag.'];
-    if (r.actual / r.tvl > 5) return ['TVL-light business', 'Mcap prices volume/fees/a parent chain; p20–p80 range marks the uncertainty.'];
+    if (r.actual / r.tvl > 5) return ['TVL-light business', 'Mcap prices volume/fees/a parent chain; the p20–p80 range marks it.'];
     if (r.ratio < 0.1) return ['Unseen flows', 'Fees/flows absent from the snapshot.'];
-    if (r.ratio > 10) return ['Inflated TVL', 'Mercenary TVL; trimmed mean limits one such peer pricing a category.'];
+    if (r.ratio > 10) return ['Inflated TVL', 'Mercenary TVL; the trimmed mean limits its pull.'];
     return ['Idiosyncratic', 'No structural signature in snapshot fields.']; } function backtest() {
     if (BT) return BT; var pool = DATA.live.filter(function (p) { return !VERSIONED.test(p.name); }); function mults(list) { return list.map(function (p) { return clamp(p.mcap_usd / p.tvl_usd, 0.005, 5); }).sort(function (a, b) { return a - b; }); }
     function blend(v, gv, n) { if (v === null || n === 0) return round4(clamp(gv, M.peer_mult_min, M.peer_mult_max)); var w = n / (n + M.peer_shrink_k);
       return round4(clamp(Math.exp(w * Math.log(v) + (1 - w) * Math.log(gv)), M.peer_mult_min, M.peer_mult_max)); }
     function trimmed(ms) { if (!ms.length) return null; var t = ms.length >= 5 ? ms.slice(1, -1) : ms, s = 0; t.forEach(function (m) { s += Math.log(m); }); return Math.exp(s / t.length); }
+    function tiltOf(p) { var st = peerByCat[p.category || 'Uncategorised'], age = p.age_days != null ? p.age_days : (st && st.median_age_days != null ? st.median_age_days : 365);
+      function sv(a) { return M.longevity_base + M.longevity_gain * (1 - Math.exp(-a / M.longevity_tau_days)); }
+      return round4(1 + M.momentum_weight * Math.tanh((p.change_7d || 0) / M.momentum_scale)) * round4(sv(age) / sv(M.age_peak_days)); }
     var rows = DATA.live.map(function (p) { var others = pool.filter(function (q) { return q.slug !== p.slug; }); var g = mults(others);
       var cat = mults(others.filter(function (q) { return (q.category || 'Uncategorised') === (p.category || 'Uncategorised'); })); var n = cat.length;
       var mult = blend(trimmed(cat), pctile(g, 0.5), n); var low = blend(n ? pctile(cat, 0.2) : null, pctile(g, 0.2), n);
-      var high = blend(n ? pctile(cat, 0.8) : null, pctile(g, 0.8), n); var pred = p.tvl_usd * mult; return { slug: p.slug, name: p.name, cat: p.category || 'Uncategorised', tvl: p.tvl_usd, actual: p.mcap_usd,
-        pred: pred, glob: p.tvl_usd * clamp(pctile(g, 0.5), M.peer_mult_min, M.peer_mult_max), tvl1: p.tvl_usd, ratio: pred / p.mcap_usd, n: n, inRange: p.mcap_usd >= p.tvl_usd * low && p.mcap_usd <= p.tvl_usd * high
+      var high = blend(n ? pctile(cat, 0.8) : null, pctile(g, 0.8), n); var tilt = tiltOf(p); var pred = p.tvl_usd * mult * tilt; return { slug: p.slug, name: p.name, cat: p.category || 'Uncategorised', tvl: p.tvl_usd, actual: p.mcap_usd,
+        pred: pred, glob: p.tvl_usd * clamp(pctile(g, 0.5), M.peer_mult_min, M.peer_mult_max), tvl1: p.tvl_usd, ratio: pred / p.mcap_usd, n: n, inRange: p.mcap_usd >= p.tvl_usd * low * tilt && p.mcap_usd <= p.tvl_usd * high * tilt
       }; }); var byCat = {}; rows.forEach(function (r) { (byCat[r.cat] = byCat[r.cat] || []).push(r); }); var cats = Object.keys(byCat).filter(function (c) { return byCat[c].length >= 4; }).map(function (c) {
       var rs = byCat[c], le = rs.map(function (r) { return Math.abs(Math.log10(r.ratio)); }).sort(function (a, b) { return a - b; });
       return { cat: c, n: rs.length, factor: Math.pow(10, pctile(le, 0.5)), within2: rs.filter(function (r) { return r.ratio >= 0.5 && r.ratio <= 2; }).length / rs.length };
@@ -63,10 +66,10 @@
   function farmPlan(row) {
     return { steps: row.plan_steps, stepStrings: row.farm_steps, capital: row.farm_capital_usd, gasTotal: row.gas_total_usd, holdDays: row.hold_days, risks: row.risks, chain: row.farm_chain }; }
   function el(id) { return document.getElementById(id); } var app = el('app'); var dialog = el('detail'); var PAGE = 25;
-  var state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: 'board', sb: { peer: 1, mom: 0, long: 0 }, fc: 0.2, p: '', sec: '' };
+  var state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: 'board', sb: { peer: 1, mom: 1, long: 1 }, fc: 0.2, p: '', sec: '' };
   var scored = []; var bySlug = {}; var categories = [], chainsList = []; function rescore() { FC = state.fc; scored = DATA.rows.map(function (r) { return { row: r, s: scoreRow(r, state.sb), rank: 0 }; });
     scored.sort(function (a, b) { return b.s.implied - a.s.implied || (a.row.slug < b.row.slug ? -1 : 1); }); bySlug = {}; scored.forEach(function (e, i) { e.rank = i + 1; bySlug[e.row.slug] = e; });
-  }  function sbActive() { return state.sb.peer !== 1 || state.sb.mom !== 0 || state.sb.long !== 0; } function visibleRows() {
+  }  function sbActive() { return state.sb.peer !== 1 || state.sb.mom !== 1 || state.sb.long !== 1; } function visibleRows() {
     var q = state.q.trim().toLowerCase(); var list = scored.filter(function (e) { var r = e.row; if (state.watch && !r.watchlist) return false;
       if (state.cat && (r.category || 'Uncategorised') !== state.cat) return false; if (state.chain && r.chains.indexOf(state.chain) < 0) return false;
       if (state.cost && e.s.plan.capital > Number(state.cost)) return false; return !q || (r.name + ' ' + (r.category || '') + ' ' + r.slug).toLowerCase().indexOf(q) >= 0;
@@ -84,19 +87,19 @@
     return '<svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="21" fill="none" stroke="#1f2a3d" stroke-width="1.5"/><circle cx="23" cy="23" r="13" fill="none" stroke="#1f2a3d" stroke-width="1.5"/><path d="M23 23 L23 2 A21 21 0 0 1 41 14 Z" fill="#f5b544" opacity="0.28"/><line x1="23" y1="23" x2="41" y2="14" stroke="#f5b544" stroke-width="1.5"/><circle cx="32" cy="30" r="2.4" fill="#f5b544"/><circle cx="15" cy="13" r="2" fill="#2dd4bf"/><circle cx="23" cy="23" r="2" fill="#e8eef6"/></svg>';
   } function headerHtml() { var total = DATA.rows.reduce(function (n, r) { return n + r.implied_value_usd; }, 0);
     return '<header class="masthead"><div class="brand">' + radarSvg() + '<div><div class="wordmark">LAUNCH <span class="radar-word">RADAR</span></div>' +
-      '<p class="tagline">Every pre-token protocol, priced by what its launch would be worth — plus how to farm it.</p></div></div>' +
+      '<p class="tagline">Every pre-token protocol, priced by its launch value — plus how to farm it.</p></div></div>' +
       '<div class="meta-chips"><span class="chip">Snapshot <b>' + esc(DATA.as_of) + '</b></span><span class="chip">Source <b>' + esc(DATA.source) + '</b></span><span class="chip">Model <b>' + esc(M.version) + '</b></span></div></header>' +
-      '<div class="kpis">' + kpi('Protocols scanned', DATA.scanned, 'at $5M+ TVL') + kpi('Pre-token ranked', DATA.rows.length, 'watchlist + all eligible') +
+      '<div class="kpis">' + kpi('Protocols scanned', DATA.scanned, 'at $5M+ TVL') + kpi('Pre-token ranked', DATA.rows.length, 'watchlist + eligible') +
       kpi('Watchlist covered', DATA.watchlist_size + '<span class="unit"> / ' + DATA.watchlist_size + '</span>', 'all 40 ranked') + kpi('Total implied FDV', fmtUsd(total), 'if all launched') + '</div>' + credHtml(); } function credHtml() { var b = backtest();
     return '<button type="button" class="cred" data-act="goto-bt"><span class="cred-tag">BACKTESTED</span> Leave-one-out on ' + b.n + ' peers: typical miss ×' + b.model.factor.toFixed(1) +
-      ' (median error ' + Math.round(b.model.medAbsPct) + '%), median prediction ' + b.model.medRatio.toFixed(2) + '× actual (TVL×1: ' + b.tvl1.medRatio.toFixed(1) + '×), ' + Math.round(b.model.within2 * 100) +
+      ' (median error ' + Math.round(b.model.medAbsPct) + '%), median ' + b.model.medRatio.toFixed(2) + '× actual (TVL×1: ' + b.tvl1.medRatio.toFixed(1) + '×), ' + Math.round(b.model.within2 * 100) +
       '% within 2×, range held ' + Math.round(b.coverage * 100) + '%. <b>Read the audit ↓</b></button>'; } function picksHtml() { var cand = scored.filter(function (e) { return e.s.likelihood >= 35; }); var baseRank = {}; if (state.fc !== 0.2) cand.slice().sort(function (a, b) { return evAt(b.row, b.s, 0.2) - evAt(a.row, a.s, 0.2); }).forEach(function (e, i) { baseRank[e.row.slug] = i + 1; });
     var picks = cand.slice().sort(function (a, b) { return b.s.evNet - a.s.evNet; }).slice(0, 5); var cards = picks.map(function (e) { var r = e.row, s = e.s;
       function num(k, v, cls) { return '<span><span class="k">' + k + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + v + '</span></span>'; }
       return '<button type="button" class="pick" data-open="' + esc(r.slug) + '"><span class="rank">BOARD #' + e.rank + (r.watchlist ? ' · WATCHLIST' : '') + (baseRank[r.slug] ? ' · <span class="delta">EV #' + baseRank[r.slug] + ' at 20%</span>' : '') + '</span>' +
         '<div class="name">' + esc(r.name) + '</div><div class="cat">' + esc(r.category || 'Uncategorised') + ' · ' + esc(s.plan.chain) + '</div><div class="nums">' + num('Implied FDV', fmtUsd(s.implied)) + num('Likelihood', s.likelihood.toFixed(0) + '%') +
         num('EV net', fmtUsd(s.evNet), 'ev') + num('Farm', fmtUsdFull(s.plan.capital) + ' · ' + s.plan.holdDays + 'd') + '</div></button>'; }).join('');
-    return '<section><div class="sec-head"><h2>Top picks by expected value</h2>' + '<span class="sub">Best EV at 35%+ likelihood; board ranks by FDV.' + (state.fc !== 0.2 ? ' At ' + Math.round(state.fc * 100) + '% the order shifts; cards show each pick’s EV rank at 20%.' : '') + '</span><span class="spacer"></span>' +
+    return '<section><div class="sec-head"><h2>Top picks by expected value</h2>' + '<span class="sub">Best EV at 35%+ likelihood; board ranks by FDV.' + (state.fc !== 0.2 ? ' At ' + Math.round(state.fc * 100) + '% the order shifts; cards show EV rank at 20%.' : '') + '</span><span class="spacer"></span>' +
       '<span class="fc-label">Farmer capital</span><span class="fc-seg" role="group" aria-label="Farmer capital share of TVL">' +
       [0.1, 0.2, 0.4].map(function (f) { return '<button type="button" class="btn" data-fc="' + f + '" aria-pressed="' + (state.fc === f) + '">' + Math.round(f * 100) + '% of TVL</button>'; }).join('') + '</span></div>' +
       '<div class="picks">' + cards + '</div></section>'; } function controlsHtml() { function opts(list, cur, label) { return '<option value="">' + label + '</option>' + list.map(function (c) {
@@ -112,7 +115,7 @@
       '<label class="check"><input type="checkbox" id="f-watch"' + (state.watch ? ' checked' : '') + '> Watchlist only</label>' + btn('reset', 'Reset', 'ghost') + '</div>';
   } function sandboxHtml() { function slider(id, label, v) { return '<div class="slider"><label for="sb-' + id + '">' + label + '<output id="sb-' + id + '-o">×' + v.toFixed(2) + '</output></label>' +
         '<input type="range" id="sb-' + id + '" min="0" max="2" step="0.05" value="' + v + '"></div>'; }
-    return '<div class="sandbox"><h3>Model sandbox</h3><p class="sub">Price is TVL × peer multiple; momentum/longevity tilts default off — the backtest rejected them (×5.0 with, ×4.6 without). At defaults this page reproduces board.json exactly.</p>' +
+    return '<div class="sandbox"><h3>Model sandbox</h3><p class="sub">Price is TVL × peer multiple × bounded growth and survival tilts (walk-forward set; full strength overfit). At defaults this page reproduces board.json exactly.</p>' +
       '<div class="sliders">' + slider('peer', 'Peer weight', state.sb.peer) + slider('mom', 'Momentum tilt', state.sb.mom) + slider('long', 'Longevity tilt', state.sb.long) + '</div>' +
       (sbActive() ? '<p class="sandbox-note">Sandbox active — ranks differ from board.json. ' + btn('sb-reset', 'Board weights') + '</p>' : '') + '</div>';
   } function mapHtml() { var W = 760, H = 330, L = 54, R = 736, T = 14, B = 288; var maxImp = scored.length ? scored[0].s.implied : 1;
@@ -145,7 +148,7 @@
         (p.symbol ? ' <span class="proto-cat">' + esc(p.symbol) + '</span>' : '') + '<br><span class="proto-cat">' + esc(p.category || 'Uncategorised') + '</span></td>' +
         '<td>' + fmtUsd(p.tvl_usd) + '</td><td>' + fmtUsd(p.mcap_usd) + '</td><td>' + fmtMult(p.multiple) + '</td><td class="' + pctClass(p.change_7d) + '">' + fmtPct(p.change_7d) + '</td></tr>'; }).join('');
     return '<div class="table-wrap"><table><thead><tr><th class="l">#</th><th class="l">Launched protocol</th><th>TVL</th><th>Mcap</th><th>mcap / TVL</th><th>7d</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<p class="note13 mt14">Already trading, so not ranked; their multiples anchor the model.</p>';
+      '<p class="note13 mt14">Already trading; their multiples anchor the model.</p>';
   } function factor(label, value, pct, neg, note) { return '<div class="factor"><div class="frow"><span>' + label + '</span><span class="fv">' + value + '</span></div>' +
       '<div class="bar"><i class="' + (neg ? 'neg' : '') + '" style="left:' + (neg ? (50 - pct) : 0) + '%;width:' + pct + '%"></i></div>' + '<div class="fnote">' + note + '</div></div>'; }
   function kpi(k, v, s) { return '<div class="kpi"><div class="k">' + k + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; }
@@ -159,7 +162,7 @@
       : '<p class="note13">No priced peer here; global median ' + fmtMult(DATA.global_mult) + ' applies.</p>'; var steps = s.plan.steps.map(function (step) {
       return '<li>' + esc(step.text) + '<div class="step-meta"><span class="meta-chip"><b>Cost</b> ' + esc(step.cost) + '</span><span class="meta-chip"><b>Time</b> ' + esc(step.time) + '</span></div></li>';
     }).join('');    var why = 'Priced at ' + fmtMult(s.peerMult) + ' TVL from ' + (st.peers ? st.peers + ' ' + esc(r.category || '') + ' peer' + (st.peers === 1 ? '' : 's') : 'the global peer set') +
-      '; momentum and history set likelihood, not price. ' + (s.likelihood >= 60 ? 'Likelihood is high.' : s.likelihood >= 40 ? 'Likelihood is middling.' : 'Likelihood is the weak leg — size accordingly.');
+      '; growth and history tilt the price, bounded. ' + (s.likelihood >= 60 ? 'Likelihood is high.' : s.likelihood >= 40 ? 'Likelihood is middling.' : 'Likelihood is the weak leg — size accordingly.');
     var flags = []; if (st.trimmed !== null && st.trimmed !== undefined && st.trimmed < 0.05) flags.push(['Pass-through TVL', 'Peers price this category under 0.05× TVL — principal, not revenue.']);
     if (st.peers < 3) flags.push(['Thin peer evidence', 'Only ' + st.peers + ' pricing peer' + (st.peers === 1 ? '' : 's') + '; the multiple leans on the global median.']);
     if (st.p20 && st.p80 && st.p80 / st.p20 > 10) flags.push(['Wide dispersion', 'Peer multiples span ×' + (st.p80 / st.p20).toFixed(0) + ' (p20–p80); read the range, not the point.']);
@@ -175,14 +178,14 @@
         kv('Gas', '$' + s.plan.gasTotal.toFixed(2)) + [0.1, 0.2, 0.4].map(function (f) { var ev = evAt(r, s, f), cur = state.fc === f;
           return kv('EV at ' + Math.round(f * 100) + '% farmer capital' + (cur ? ' (shown)' : ''), fmtUsd(ev) + ' (' + (ev >= 0 ? '+' : '') + round1(ev / s.plan.capital * 100).toFixed(0) + '%)', (ev >= 0 ? 'ev-pos' : 'ev-neg') + (cur ? ' sens-cur' : ''));
         }).join('') + kv('Hold', s.plan.holdDays + ' days')) + panel('Score breakdown', factor('Peer multiple', fmtMult(s.peerMult), Math.min(100, s.peerMult / 2.5 * 100), false,
-          st.peers ? 'Trimmed mean of ' + st.peers + ' peers, log-shrunk to the global ' + fmtMult(DATA.global_mult) + '. Price = TVL × this.' : 'Global median; no priced peers here.') +
-        factor('Momentum tilt', '×' + s.momMult.toFixed(2), Math.abs(s.momMult - 1) / 0.35 * 50, s.momMult < 1, '7-day change ' + fmtPct(r.change_7d) + '. Not in the price — backtest rejected it; drives likelihood.') +
-        factor('Longevity tilt', '×' + s.longMult.toFixed(2), (s.longMult - 0.78) / 0.42 * 100, false, fmtAge(s.ageUsed) + ' tokenless' + (r.age_days === null ? ' (category median)' : '') + '. Not in the price; feeds likelihood.') +
+          st.peers ? 'Trimmed mean of ' + st.peers + ' peers, log-shrunk to the global ' + fmtMult(DATA.global_mult) + '. Price = TVL × this × tilts.' : 'Global median; no priced peers here.') +
+        factor('Growth tilt', '×' + s.momMult.toFixed(2), Math.abs(s.momMult - 1) / 0.18 * 50, s.momMult < 1, '7-day change ' + fmtPct(r.change_7d) + '. In the price, bounded; also drives likelihood.') +
+        factor('Survival tilt', '×' + s.longMult.toFixed(2), (s.longMult - 0.836) / 0.225 * 100, s.longMult < 1, fmtAge(s.ageUsed) + ' tokenless' + (r.age_days === null ? ' (category median)' : '') + '. In the price, normalized at 420d.') +
         factor('Chain breadth', '×' + s.breadthMult.toFixed(2), (s.breadthMult - 1) / 0.2 * 100, false, r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + '. Noted, not priced — no breadth premium in peers.')) +
       panel('Launched ' + esc(r.category || '') + ' peers', anchorHtml) + '</div>' +
       panel('Farm plan — ' + fmtUsdFull(s.plan.capital) + ' on ' + esc(s.plan.chain) + ', ' + s.plan.holdDays + ' days, $' + s.plan.gasTotal.toFixed(2) + ' of gas', '<ol class="steps">' + steps + '</ol>', 'margin-top:14px') +
       '<div class="detail-grid">' + panel('Risks', '<ul class="risks">' + s.plan.risks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>') +
-      panel('Before you farm', '<p class="note13">EV splits the expected pool pro-rata over farmer capital — stress it with the 10/20/40% toggle. Real programs weight duration, breadth and behaviour. Never farm with money you cannot lose.</p>') + '</div>' +      '<p class="provenance">No token recorded for ' + esc(r.name) + ' as of ' + esc(DATA.as_of) + '. Scored live from TVL ' + fmtUsd(r.tvl_usd) + ', 7-day change ' + fmtPct(r.change_7d) + ', ' + fmtAge(s.ageUsed) + ' of history, ' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + '. ' +
+      panel('Before you farm', '<p class="note13">EV splits the expected pool pro-rata over farmer capital — stress it with the 10/20/40% toggle. Real programs weight duration and behaviour. Never farm with money you cannot lose.</p>') + '</div>' +      '<p class="provenance">No token recorded for ' + esc(r.name) + ' as of ' + esc(DATA.as_of) + '. Scored live from TVL ' + fmtUsd(r.tvl_usd) + ', 7-day change ' + fmtPct(r.change_7d) + ', ' + fmtAge(s.ageUsed) + ' of history, ' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + '. ' +
       (matches ? 'At board weights this matches board.json exactly.' : 'Board.json rank ' + r.rank + ' at ' + fmtUsd(r.implied_value_usd) + '; sandbox weights move this.') + '</p></div>';
   } function categoriesHtml() { var agg = {}; scored.forEach(function (e) { var c = e.row.category || 'Uncategorised'; var a = agg[c] = agg[c] || { n: 0, imp: 0, top: null }; a.n++; a.imp += e.s.implied; if (!a.top || e.s.evNet > a.top.s.evNet) a.top = e; });
     var cats = DATA.peers.filter(function (s) { return agg[s.category] || s.peers >= 2; }); var whisk = cats.filter(function (s) { return s.peers >= 2 && s.p25 !== null; }).sort(function (a, b) { return b.mult - a.mult; }).slice(0, 20);
@@ -197,8 +200,8 @@
     var rows = cats.slice().sort(function (a, b) { return (agg[b.category] ? agg[b.category].imp : 0) - (agg[a.category] ? agg[a.category].imp : 0); }).map(function (s) { var a = agg[s.category] || { n: 0, imp: 0, top: null };
       return '<tr class="row cat-row" data-cat="' + esc(s.category) + '" tabindex="0"><td class="l"><span class="proto-name">' + esc(s.category) + '</span></td><td>' + a.n + '</td><td>' + Math.round(s.launch_rate * 100) + '%</td><td>' + s.peers + '</td><td>' + (s.median === null ? '—' : fmtMult(s.median)) + '</td><td>' + (s.p25 !== null && s.p75 !== null && s.p25 > 0 ? '×' + (s.p75 / s.p25).toFixed(1) : '—') + '</td><td><b>' + fmtMult(s.mult) + '</b></td><td>' + fmtUsd(a.imp) + '</td><td>' +
         (a.top ? '<button type="button" class="pick-link" data-open="' + esc(a.top.row.slug) + '">' + esc(a.top.row.name) + ' · ' + fmtUsd(a.top.s.evNet) + ' EV</button>' : '—') + '</td></tr>';
-    }).join(''); return '<section id="categories"><div class="sec-head"><h2>Categories</h2><span class="sub">Multiples and implied value by category. Click to filter.</span></div>' +
-      '<div class="radar-map"><h3>Peer multiples by category</h3><p class="sub">Teal: middle half of peers’ mcap/TVL. White tick: median. Amber: trimmed multiple used, log-shrunk to the global ' + fmtMult(DATA.global_mult) + ' (dashed).</p>' +
+    }).join(''); return '<section id="categories"><div class="sec-head"><h2>Categories</h2><span class="sub">Multiples and value by category. Click to filter.</span></div>' +
+      '<div class="radar-map"><h3>Peer multiples by category</h3><p class="sub">Teal: middle half of peers’ mcap/TVL. Tick: median. Amber: trimmed multiple used, log-shrunk to the global ' + fmtMult(DATA.global_mult) + ' (dashed).</p>' +
       '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Peer multiples by category">' + g + '</svg></div>' +
       '<div class="table-wrap mt14"><table><thead><tr><th class="l">Category</th><th>Ranked</th><th>Launched</th><th>Peers</th><th>Median</th><th>Spread</th><th>Used</th><th>Total implied</th><th>Top EV pick</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   } function backtestHtml() { var b = backtest(); var W = 760, H = 330, L = 56, R = 740, T = 14, B = 292; function x(v) { return L + (clamp(Math.log10(Math.max(v, 1e5)), 5, 10) - 5) / 5 * (R - L); }
@@ -228,36 +231,36 @@
       baseRow('This model (' + M.version + ')', b.model) + baseRow('Global median only', b.glob) + baseRow('TVL × 1', b.tvl1) + '</tbody></table></div>' +
       '<p class="note">Calibration is the anchor’s job: TVL×1 overstates ' + b.tvl1.medRatio.toFixed(1) + '× on median, this model ' + b.model.medRatio.toFixed(2) + '×. Pooled rank ρ is a wash (TVL ' + b.tvl1.rho.toFixed(2) + ', model ' + b.model.rho.toFixed(2) + ') — category detail earns its keep <i>within</i> categories' + (rwa ? ' (RWA typical miss ×' + rwa.factor.toFixed(1) + ')' : '') + '.</p></div>' +
       '<div><h3>Where the anchor holds</h3><div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Category</th><th>Peers</th><th>Typical miss</th><th>Within 2×</th></tr></thead><tbody>' + catRows + '</tbody></table></div>' +
-      '<p class="note">Read implied FDV as an order of magnitude. The p20–p80 range held ' + Math.round(b.coverage * 100) + '% of actuals against a 60% nominal (p25–p75 held 40% against 50%) — outcomes are more dispersed than multiples, hence likelihood and EV ranges on every row.</p></div></div>' +
+      '<p class="note">Read implied FDV as an order of magnitude. The p20–p80 range held ' + Math.round(b.coverage * 100) + '% of actuals against a 60% nominal (p25–p75 held 40% against 50%) — hence likelihood and EV ranges on every row.</p></div></div>' +
       '<h3 class="mt16">Miss autopsy — the five worst, diagnosed</h3><div class="table-wrap"><table class="peer-table"><thead><tr><th class="l">Protocol</th><th>Actual → predicted</th><th class="l">Structural cause</th><th class="l">What ' + esc(M.version) + ' does</th></tr></thead><tbody>' + worst + '</tbody></table></div>' +
-      '<p class="note">Every worst miss is structural: dead tokens, escrow, staked principal, TVL-light businesses. Rules run on snapshot fields alone — nothing is special-cased.</p>' +
-      '<p class="note">Closest calls (predicted ÷ actual): ' + best + '.</p></div>'; } function methodologyHtml() { var formula = 'implied FDV = TVL \u00d7 peerMult\n\n' +
-      'peerMult  trimmed geometric mean of launched peers\u2019 mcap/TVL\n' + '          (versioned set aside; winsorized [0.005, 5]; extremes\n' + '          dropped at 5+ peers), log-blended to the global ' + fmtMult(DATA.global_mult) + '\n' +
-      '          by w = n/(n+16); range from peer p20/p80\n\n' +
-      'tilts     momentum, longevity, breadth \u2014 measured, then kept\n' + '          OUT of the price: the backtest rejected them\n' + '          (sandbox sliders re-add them)\n\n' + 'likelihood logistic on category launch rate, an age hump peaking\n' +
-      '          near 14 months, log-TVL scale, 7d momentum\n' + 'EV        implied × allocation (6–12%) × likelihood\n' + '          × your capital / farmer capital (10/20/40% of TVL) − gas';
-    return '<section class="method"><div class="sec-head"><h2>Methodology</h2><span class="sub">Every figure is computed from the snapshot in your browser.</span></div>' +
+      '<p class="note">Every worst miss is structural: dead tokens, escrow, staked principal, TVL-light businesses. Snapshot fields only — nothing special-cased.</p>' +
+      '<p class="note">Closest calls (predicted ÷ actual): ' + best + '.</p></div>'; } function methodologyHtml() { var formula = 'implied FDV = TVL \u00d7 peerMult \u00d7 growthTilt \u00d7 ageTilt\n\n' +
+      'peerMult  trimmed geometric mean of launched peers\u2019 mcap/TVL\n' + '    (versioned set aside; winsorized [0.005, 5]; extremes\n' + '    dropped at 5+ peers), log-blended to the global ' + fmtMult(DATA.global_mult) + '\n' +
+      '    by w = n/(n+16); range from peer p20/p80\n\n' +
+      'tilts     growth 1+0.18\u00b7tanh(\u03947d/25); survival over\n' + '    tokenless age, normalized at 420d \u2014 bounded\n' + '    by walk-forward validation (sliders vary)\n\n' + 'likelihood logistic: launch rate, age hump (~14mo),\n' +
+      '    log-TVL scale, 7d momentum\n' + 'EV        implied × allocation (6–12%) × likelihood\n' + '    × your capital / farmer capital (10/20/40% of TVL) − gas';
+    return '<section class="method"><div class="sec-head"><h2>Methodology</h2><span class="sub">Every figure computed from the snapshot, in your browser.</span></div>' +
       backtestHtml() + '<div class="method-grid mt14">' + panel('The value model', '<div class="formula">' + esc(formula) + '</div>' +
-      '<p><b>Coverage.</b> The watchlist plus every other eligible pre-token protocol — ' + DATA.rows.length + ' of ' + DATA.scanned + ' scanned. Eligible: no token recorded, and not a versioned, exchange, bridge or staking product. Categories shows every multiple used.</p>' +
-      '<p><b>Why one factor.</b> TVL is the only scale the snapshot carries; the peer multiple prices it as the market prices launched peers. radar-2.1 also multiplied in momentum, longevity and breadth — leave-one-out repricing of 119 peers showed those tilts add noise (typical miss ×5.0 with, ×4.6 without; median prediction 1.18× with, 1.02× without), so ' + esc(M.version) + ' prices on TVL × multiple and keeps trajectory and survival in likelihood and farm urgency. Likelihood stays separate: a protocol can be worth a fortune if it launches and still be unlikely to. TVL is not revenue, users or volume — the snapshot carries none — and thin categories borrow the global median. Structurally weak rows carry flags (pass-through TVL, thin peers, wide dispersion). The 6–12% allocation is a stated assumption; farmer capital is the toggle above the picks.</p>') +
-      panel('Farm playbooks', '<p>Each plan comes from a category playbook (lending, DEX, perps, curator, basis, restaking, CDP, RWA, prediction, chain, bridge, launchpad, privacy, yield) filled with the protocol’s name, cheapest chain, capital by TVL tier ($50–$500), a hold from its age (30–60 days) and a momentum note. Gas is priced per chain (Ethereum $4.50, most L2s under $0.15). Every step states cost and time.</p>') + '</div></section>';
+      '<p><b>Coverage.</b> The watchlist plus every other eligible pre-token protocol — ' + DATA.rows.length + ' of ' + DATA.scanned + ' scanned. Eligible: no token recorded; not a versioned, exchange, bridge or staking product.</p>' +
+      '<p><b>Why bounded tilts.</b> TVL is the only scale the snapshot carries; the peer multiple prices it as the market prices launched peers, and two bounded tilts adjust for seven-day growth and time run tokenless. radar-2.1 ran them at full strength and overfit (median prediction 1.18×); walk-forward validation over disjoint folds — slug-hash, listing-date, category and TVL holdouts — set the half-strength weights ' + esc(M.version) + ' ships, holding or improving held-out error in every family with the median prediction near 1.0×. Likelihood stays separate: worth if launched is not likelihood of launching. TVL is not revenue or volume — the snapshot carries neither — and thin categories borrow the global median. Weak rows carry flags; the 6–12% allocation is a stated assumption.</p>') +
+      panel('Farm playbooks', '<p>Each plan comes from one of 14 category playbooks, filled with the protocol’s name, cheapest chain, capital by TVL tier ($50–$500), an age-based hold (30–60 days) and a momentum note. Gas is priced per chain (Ethereum $4.50); every step states cost and time.</p>') + '</div></section>';
   } function footerHtml() {
-    return '<footer><p>Launch Radar, for the make.fun token launch radar bounty. Data: ' + esc(DATA.source) + ' snapshot, ' + esc(DATA.as_of) + ' (' + DATA.scanned + ' protocols). “Records no token” means none recorded in the snapshot; not a claim about plans.</p>' +
+    return '<footer><p>Launch Radar, for the make.fun token launch radar bounty. Data: ' + esc(DATA.source) + ' snapshot, ' + esc(DATA.as_of) + ' (' + DATA.scanned + ' protocols). “Records no token” means none in the snapshot; not a claim about plans.</p>' +
       '<p>Estimates, not financial advice. Never farm with money you cannot lose, or pay to claim an airdrop.</p></footer>';
   } function render(keepFocus) { var focusId = keepFocus && document.activeElement ? document.activeElement.id : null; var sel = focusId === 'f-q' ? document.activeElement.selectionStart : null; app.innerHTML = headerHtml() + picksHtml() +
-      '<section id="board"><div class="sec-head"><h2>The board</h2><span class="sub">' + DATA.rows.length + ' pre-token protocols by implied launch value. Click a row for its plan.</span><span class="spacer"></span>' +
+      '<section id="board"><div class="sec-head"><h2>The board</h2><span class="sub">' + DATA.rows.length + ' pre-token protocols by implied value. Click a row for its plan.</span><span class="spacer"></span>' +
       '<div class="tabs">' + btn('tab-board', 'Pre-token board', '', ' aria-pressed="' + (state.tab === 'board') + '"') + btn('tab-live', 'Launched peers', '', ' aria-pressed="' + (state.tab === 'live') + '"') + '</div></div>' +
       (state.tab === 'board' ? controlsHtml() + sandboxHtml() + mapHtml() + '<div class="mt14">' + boardHtml() + '</div>' : liveHtml()) + '</section>' + categoriesHtml() + methodologyHtml() + footerHtml(); if (focusId) { var fe = el(focusId);
       if (fe) { fe.focus(); if (sel !== null && fe.setSelectionRange) fe.setSelectionRange(sel, sel); } } } function openDetail(slug) { var e = bySlug[slug]; if (!e) return; state.p = slug; writeHash(); dialog.innerHTML = detailHtml(e);
     if (typeof dialog.showModal === 'function') { if (!dialog.open) dialog.showModal(); } else dialog.setAttribute('open', ''); } function closeDetail() {
     state.p = ''; writeHash(); if (dialog.open && dialog.close) dialog.close(); else dialog.removeAttribute('open'); } function applySort(key) {
     if (state.sort === key) state.dir = -state.dir; else { state.sort = key; state.dir = (key === 'rank' || key === 'capital') ? 1 : -1; } state.page = 1; writeHash(); render(false); } function resetAll() {
-    state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: state.tab, sb: { peer: 1, mom: 0, long: 0 }, fc: 0.2, p: state.p, sec: '' };
+    state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: state.tab, sb: { peer: 1, mom: 1, long: 1 }, fc: 0.2, p: state.p, sec: '' };
     rescore(); writeHash(); render(false); } function gotoSec(id) { var t = el(id); if (t) t.scrollIntoView(); } function closestAttr(ev, sel, attr) { var el = ev.target.closest ? ev.target.closest(sel) : null; return el ? el.getAttribute(attr) : null; }
   app.addEventListener('click', function (ev) { var open = closestAttr(ev, '[data-open]', 'data-open'); if (open) { openDetail(open); return; }
     var fc = closestAttr(ev, '[data-fc]', 'data-fc'); if (fc) { state.fc = Number(fc); rescore(); writeHash(); render(false); return; } var catRow = closestAttr(ev, '[data-cat]', 'data-cat');
     if (catRow) { state.cat = catRow; state.tab = 'board'; state.page = 1; writeHash(); render(false); gotoSec('board'); return; } var sortKey = closestAttr(ev, '[data-sort]', 'data-sort'); if (sortKey) { applySort(sortKey); return; }
-    var a = closestAttr(ev, '[data-act]', 'data-act'); if (!a) return; if (a === 'goto-bt') gotoSec('backtest'); else if (a === 'reset') resetAll(); else if (a === 'sb-reset') { state.sb = { peer: 1, mom: 0, long: 0 }; rescore(); writeHash(); render(false); }
+    var a = closestAttr(ev, '[data-act]', 'data-act'); if (!a) return; if (a === 'goto-bt') gotoSec('backtest'); else if (a === 'reset') resetAll(); else if (a === 'sb-reset') { state.sb = { peer: 1, mom: 1, long: 1 }; rescore(); writeHash(); render(false); }
     else if (a === 'prev') { state.page = Math.max(1, state.page - 1); writeHash(); render(false); } else if (a === 'next') { state.page += 1; writeHash(); render(false); }
     else if (a === 'tab-board' || a === 'tab-live') { state.tab = a === 'tab-live' ? 'live' : 'board'; writeHash(); render(false); } });
   app.addEventListener('keydown', function (ev) { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('tr.row')) {
@@ -269,7 +272,7 @@
     else if (id === 'f-sort') { state.sort = ev.target.value; state.dir = (state.sort === 'rank' || state.sort === 'capital') ? 1 : -1; } else return;
     state.page = 1; writeHash(); render(false); });  dialog.addEventListener('click', function (ev) { if (ev.target === dialog || closestAttr(ev, '[data-act="close"]', 'data-act')) closeDetail(); });
   dialog.addEventListener('close', function () { if (state.p) { state.p = ''; writeHash(); } }); window.addEventListener('hashchange', function () { var p = state.p;
-    state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: 'board', sb: { peer: 1, mom: 0, long: 0 }, fc: 0.2, p: '', sec: '' };
+    state = { q: '', cat: '', chain: '', cost: '', watch: false, sort: 'rank', dir: 1, page: 1, tab: 'board', sb: { peer: 1, mom: 1, long: 1 }, fc: 0.2, p: '', sec: '' };
     parseHash(); rescore(); render(false); if (state.p && state.p !== p) openDetail(state.p); else if (!state.p && dialog.open) closeDetail(); if (state.sec) gotoSec(state.sec); });
   function init() { var catCount = {}, chainCount = {}; DATA.rows.forEach(function (r) { var c = r.category || 'Uncategorised'; catCount[c] = (catCount[c] || 0) + 1; r.chains.forEach(function (ch) { chainCount[ch] = (chainCount[ch] || 0) + 1; }); });
     categories = Object.keys(catCount).sort().map(function (k) { return { name: k, n: catCount[k] }; });
