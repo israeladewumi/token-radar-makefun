@@ -23,8 +23,26 @@ export interface FarmPlan {
   capital: number;
   gasTotal: number;
   holdDays: number;
+  /** Hands-on minutes the plan asks of the farmer: setups once, weekly touches per week of hold. */
+  activeMinutes: number;
   chain: string;
   risks: string[];
+}
+
+/**
+ * Hands-on minutes one step costs over the hold. A step's time string leads with its minutes
+ * ("15 minutes to set up", "10 minutes a week"); weekly touches repeat per week of hold,
+ * monthly per month, "each" per transaction. Hold steps ("30 days") are waiting, not work,
+ * and timing notes ("this week") cost no minutes of their own.
+ */
+function stepMinutes(step: FarmStep, weeks: number, months: number): number {
+  const m = /^(\d+) minutes/.exec(step.time);
+  if (m === null) return 0;
+  const mins = Number(m[1]);
+  if (step.time.includes('a week')) return mins * weeks;
+  if (step.time.includes('a month')) return mins * months;
+  if (step.time.includes('each')) return mins * Math.max(step.txs, 1);
+  return mins;
 }
 
 /** Typical 2026 transaction cost in dollars by chain, for gas budgeting. */
@@ -270,12 +288,15 @@ export function farmPlan(p: SnapshotProtocol, age: number | null): FarmPlan {
     },
   );
   const txs = steps.reduce((n, s) => n + s.txs, 0);
+  const weeks = Math.max(2, Math.round(hold / 7));
+  const months = Math.max(1, Math.round(hold / 30));
   return {
     steps: steps.map(stepText),
     stepDetails: steps.map(({ text, cost, time }) => ({ text, cost, time })),
     capital,
     gasTotal: Math.round(txs * gas * 100) / 100,
     holdDays: hold,
+    activeMinutes: steps.reduce((n, s) => n + stepMinutes(s, weeks, months), 0),
     chain,
     risks: RISKS[family] ?? RISKS.generic!,
   };
