@@ -13,11 +13,21 @@
 //              versioned deployments are set aside, since a version slice's TVL is not the
 //              business its token prices; with 5+ peers the single highest and lowest multiple
 //              are dropped before averaging in log space), blended toward the global median in
-//              log space by peer count (w = n/(n+16)); p20/p80 give the range
+//              log space by peer count (w = n/(n+16)); p20/p80 give the range. One guard on the
+//              blend: when a category's own evidence prices below the global median, the global
+//              prior may pull the multiple up at most 5x the category evidence — staking
+//              principal that the market prices at 0.1-0.3% of TVL is not averaged away into
+//              revenue (radar-3.1 priced staking pools at 0.14x on two peers at 0.001-0.003x)
+//   scaleMult  (TVL / peer-median TVL)^-0.30, clamped to [0.4, 2.5]: larger protocols price at
+//              lower multiples of TVL (the peers' category-demeaned log-log slope is -0.35;
+//              nested walk-forward folds picked -0.30 in 19 of 20 outer folds). TVL is the
+//              scale the snapshot carries, so value grows sublinearly in it
 //   growthTilt 1 + 0.18 * tanh(change_7d / 25)   (seven-day TVL growth, saturating, bounded)
 //   ageTilt    survival curve over tokenless age, normalized to 1.0 at 420 days:
 //              (0.78 + 0.21 * (1 - exp(-age/540))) / (0.78 + 0.21 * (1 - exp(-420/540)))
-//   implied    round(TVL * peerMult * growthTilt * ageTilt)
+//   calib      the model reprices every pricing peer leave-one-out and divides by the median
+//              prediction ratio, clamped to [0.8, 1.25]: the snapshot calibrates its own model
+//   implied    round(TVL * peerMult * scaleMult * growthTilt * ageTilt * calib)
 //
 // The tilts are bounded on purpose. radar-2.1 multiplied growth, longevity and breadth in at
 // full strength (0.35 / 0.42 / 0.04) and its median prediction ran 1.18x actual: walk-forward
@@ -36,7 +46,7 @@
 // likelihood, and a farmer's share is their capital over an assumed farmer capital of 20% of TVL.
 // Every constant is stated in the dashboard's methodology; no protocol name is ever special-cased.
 //
-// radar-3.1's peer rules were selected by the leave-one-out backtest the dashboard runs: every
+// radar-3.2's peer rules were selected by the leave-one-out backtest the dashboard runs: every
 // launched peer repriced from the others. The audit found versioned deployments distorting
 // category medians (one token's market cap over a version slice's TVL), arithmetic shrinkage
 // letting thin categories wander, and the p25-p75 band holding only 40% of actuals against a
@@ -44,7 +54,13 @@
 // calibrate the median prediction to 1.05x actual (typical miss x4.7, 26% within 2x, median
 // absolute error 90%, range holding 56% of actuals over 119 peers); a separate walk-forward
 // validation over disjoint folds then set the tilt strengths, since leave-one-out alone
-// overstates what a model selected on it will do on unseen peers. The dashboard shows the
+// overstates what a model selected on it will do on unseen peers. radar-3.2 adds the three
+// corrections that validation isolated, each improving or holding every fold family (slug-hash,
+// listing-date, category and TVL holdouts): a sublinear TVL scale exponent, a pass-through
+// guard on the global prior's pull, and leave-one-out self-calibration. Held-out mean log
+// error falls from 1.79/1.63/1.66/1.87 to 1.60/1.46/1.58/1.70 across the four families, the
+// median prediction centres at 1.00x, the typical miss tightens to x3.7 and the p20-p80 range
+// holds 66% of actuals against its 60% nominal (V3-VALIDATION.md). The dashboard shows the
 // full backtest, misses included, with a structural autopsy of the worst five.
 
 import { farmPlan } from './farm.ts';
@@ -78,6 +94,12 @@ export interface ModelConstants {
   peer_shrink_k: number;
   peer_mult_min: number;
   peer_mult_max: number;
+  guard_pull_max: number;
+  scale_beta: number;
+  scale_min: number;
+  scale_max: number;
+  calib_min: number;
+  calib_max: number;
   momentum_weight: number;
   momentum_scale: number;
   longevity_base: number;
@@ -100,10 +122,16 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  version: 'radar-3.1',
+  version: 'radar-3.2',
   peer_shrink_k: 16,
   peer_mult_min: 0.02,
   peer_mult_max: 2.5,
+  guard_pull_max: 5,
+  scale_beta: -0.3,
+  scale_min: 0.4,
+  scale_max: 2.5,
+  calib_min: 0.8,
+  calib_max: 1.25,
   momentum_weight: 0.18,
   momentum_scale: 25,
   longevity_base: 0.78,
@@ -141,6 +169,8 @@ export interface PeerStats {
   mult: number;
   mult_low: number;
   mult_high: number;
+  guard: boolean;
+  raw_max: number | null;
   median_age_days: number | null;
 }
 
@@ -150,6 +180,7 @@ export interface Score {
   implied_low: number;
   implied_high: number;
   peer_mult: number;
+  scale_mult: number;
   momentum_mult: number;
   longevity_mult: number;
   breadth_mult: number;
@@ -179,6 +210,7 @@ export interface BoardRow {
   implied_high_usd: number;
   likelihood_pct: number;
   peer_multiple: number;
+  scale_multiplier: number;
   momentum_multiplier: number;
   longevity_multiplier: number;
   breadth_multiplier: number;
@@ -207,6 +239,7 @@ export interface RadarRow {
   implied_high_usd: number;
   likelihood_pct: number;
   peer_multiple: number;
+  scale_multiplier: number;
   momentum_multiplier: number;
   longevity_multiplier: number;
   breadth_multiplier: number;
@@ -248,6 +281,8 @@ export interface RadarData {
   watchlist_size: number;
   launched_size: number;
   global_mult: number;
+  scale_ref_tvl: number;
+  calib: number;
   peers: PeerStats[];
   rows: RadarRow[];
   live: PeerRow[];
@@ -338,7 +373,7 @@ function trimmedMean(sorted: number[]): number | null {
 }
 
 /** Peer statistics per category: launched share, mcap/TVL quartiles, and the shrunk multiple. */
-export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { peers: PeerStats[]; globalMult: number } {
+export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { peers: PeerStats[]; globalMult: number; scaleRefTvl: number } {
   // Multiples are winsorized before any quartile: a peer at 400x TVL is a business TVL does not
   // measure (a prediction market's volume, a locker's fees), and one such peer must not price
   // a whole category.
@@ -347,6 +382,9 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
   const globalMedian = percentile(globalMults, 0.5);
   const globalP20 = percentile(globalMults, 0.2);
   const globalP80 = percentile(globalMults, 0.8);
+  // The scale exponent's reference: the median pricing peer's TVL, so the factor is 1.0 for a
+  // median-sized protocol and tilts only by relative size.
+  const scaleRefTvl = percentile(snapshot.protocols.filter(isPricingPeer).map((p) => p.tvl_usd).sort((a, b) => a - b), 0.5);
   const byCategory = new Map<string, SnapshotProtocol[]>();
   for (const p of snapshot.protocols) {
     const key = p.category ?? 'Uncategorised';
@@ -361,6 +399,16 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     const w = n / (n + model.peer_shrink_k);
     return round4(clamp(Math.exp(w * Math.log(value) + (1 - w) * Math.log(global)), model.peer_mult_min, model.peer_mult_max));
   };
+  // The pass-through guard: when a category's trimmed evidence sits below the global median,
+  // the prior may pull the point multiple up at most guard_pull_max times that evidence.
+  // Categories the market prices as principal (staking pools at 0.001-0.003x) keep their own
+  // price instead of the global average's; categories above the median are untouched.
+  const shrinkPoint = (value: number | null, n: number): { mult: number; guard: boolean } => {
+    const base = shrink(value, globalMedian, n);
+    if (value === null || n === 0 || value >= globalMedian) return { mult: base, guard: false };
+    const capped = round4(clamp(Math.min(base, value * model.guard_pull_max), model.peer_mult_min, model.peer_mult_max));
+    return { mult: capped, guard: capped < base };
+  };
   const peers: PeerStats[] = [];
   for (const [category, list] of byCategory) {
     const launched = list.filter((p) => !isPreToken(p)).length;
@@ -373,6 +421,8 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     const p75 = n > 0 ? percentile(mults, 0.75) : null;
     const p80 = n > 0 ? percentile(mults, 0.8) : null;
     const ages = list.filter(isEligible).map((p) => ageDays(snapshot.as_of, p.listed_at)).filter((a): a is number => a !== null);
+    const point = shrinkPoint(trimmed, n);
+    const rawMax = n > 0 ? Math.max(...list.filter(isPricingPeer).map((p) => p.mcap_usd! / p.tvl_usd)) : null;
     peers.push({
       category,
       total: list.length,
@@ -385,14 +435,16 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
       p25: p25 === null ? null : round4(p25),
       p75: p75 === null ? null : round4(p75),
       p80: p80 === null ? null : round4(p80),
-      mult: shrink(trimmed, globalMedian, n),
+      mult: point.mult,
       mult_low: shrink(p20, globalP20, n),
       mult_high: shrink(p80, globalP80, n),
+      guard: point.guard,
+      raw_max: rawMax === null ? null : round4(rawMax),
       median_age_days: medianOf(ages),
     });
   }
   peers.sort((a, b) => (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
-  return { peers, globalMult: round4(globalMedian) };
+  return { peers, globalMult: round4(globalMedian), scaleRefTvl };
 }
 
 /** The peer stats a protocol prices against: its category's, or a neutral global fallback. */
@@ -403,7 +455,8 @@ function statsFor(p: SnapshotProtocol, peers: PeerStats[], globalMult: number): 
   return {
     category: key, total: 0, launched: 0, launch_rate: 0, peers: 0,
     median: null, trimmed: null, p20: null, p25: null, p75: null, p80: null,
-    mult: globalMult, mult_low: globalMult, mult_high: globalMult, median_age_days: null,
+    mult: globalMult, mult_low: globalMult, mult_high: globalMult,
+    guard: false, raw_max: null, median_age_days: null,
   };
 }
 
@@ -414,7 +467,7 @@ function ageHump(age: number, model: ModelConstants): number {
 }
 
 /** One protocol's implied value, range, likelihood and expected pool under the model. */
-export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL): Score {
+export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL, scaleRefTvl: number = 1, calib: number = 1): Score {
   const stats = statsFor(p, peers, globalMult);
   const age = ageDays(snapshot.as_of, p.listed_at);
   const ageUsed = age ?? stats.median_age_days ?? 365;
@@ -425,12 +478,17 @@ export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: Pe
   const survival = (age: number): number => model.longevity_base + model.longevity_gain * (1 - Math.exp(-age / model.longevity_tau_days));
   const longevityMult = round4(survival(ageUsed) / survival(model.age_peak_days));
   const breadthMult = round4(1 + model.breadth_per_chain * Math.min(Math.max(p.chains.length, 1) - 1, model.breadth_max_chains));
-  // Price is TVL x peer multiple, tilted by bounded growth and survival factors (see header);
-  // breadth is reported for the sandbox and urgency only, never priced.
+  // The scale factor prices relative size: the peers' multiples fall as TVL rises, so value
+  // grows sublinearly in TVL. It scales the point and both range ends alike.
+  const scaleMult = round4(clamp(Math.pow(p.tvl_usd / Math.max(scaleRefTvl, 1), model.scale_beta), model.scale_min, model.scale_max));
+  const scaled = (m: number): number => round4(clamp(m * scaleMult, model.peer_mult_min, model.peer_mult_max));
+  // Price is TVL x peer multiple x scale, tilted by bounded growth and survival factors and
+  // centred by the snapshot's own leave-one-out calibration (see header); breadth is reported
+  // for the sandbox and urgency only, never priced.
   const tilt = momentumMult * longevityMult;
-  const implied = Math.max(1, Math.round(p.tvl_usd * stats.mult * tilt));
-  const impliedLow = Math.max(1, Math.round(p.tvl_usd * stats.mult_low * tilt));
-  const impliedHigh = Math.max(implied, Math.round(p.tvl_usd * stats.mult_high * tilt));
+  const implied = Math.max(1, Math.round(p.tvl_usd * scaled(stats.mult) * tilt * calib));
+  const impliedLow = Math.max(1, Math.round(p.tvl_usd * scaled(stats.mult_low) * tilt * calib));
+  const impliedHigh = Math.max(implied, Math.round(p.tvl_usd * scaled(stats.mult_high) * tilt * calib));
   const scaleNorm = clamp((Math.log10(Math.max(p.tvl_usd, 1)) - model.scale_log_min) / model.scale_log_span, 0, 1);
   const z = model.like_intercept
     + model.like_launch * stats.launch_rate
@@ -445,6 +503,7 @@ export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: Pe
     implied_low: impliedLow,
     implied_high: impliedHigh,
     peer_mult: stats.mult,
+    scale_mult: scaleMult,
     momentum_mult: momentumMult,
     longevity_mult: longevityMult,
     breadth_mult: breadthMult,
@@ -467,7 +526,7 @@ export function expectedValue(p: SnapshotProtocol, score: Score, capital: number
 }
 
 /** The ranked board: the watchlist union every eligible pre-token protocol, strongest first. */
-export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL): { board: BoardRow[]; rows: RadarRow[] } {
+export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL, scaleRefTvl: number = 1, calib: number = 1): { board: BoardRow[]; rows: RadarRow[] } {
   const watchlist = new Set(snapshot.watchlist);
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const chosen = new Map<string, SnapshotProtocol>();
@@ -478,7 +537,7 @@ export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: n
   for (const p of snapshot.protocols) if (isEligible(p)) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const score = scoreProtocol(p, snapshot, peers, globalMult, model);
+    const score = scoreProtocol(p, snapshot, peers, globalMult, model, scaleRefTvl, calib);
     const plan = farmPlan(p, score.age_days);
     const ev = expectedValue(p, score, plan.capital, plan.gasTotal, model);
     return { p, score, plan, ev };
@@ -501,6 +560,7 @@ export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: n
     implied_high_usd: s.score.implied_high,
     likelihood_pct: s.score.likelihood,
     peer_multiple: s.score.peer_mult,
+    scale_multiplier: s.score.scale_mult,
     momentum_multiplier: s.score.momentum_mult,
     longevity_multiplier: s.score.longevity_mult,
     breadth_multiplier: s.score.breadth_mult,
@@ -527,6 +587,7 @@ export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: n
     implied_high_usd: s.score.implied_high,
     likelihood_pct: s.score.likelihood,
     peer_multiple: s.score.peer_mult,
+    scale_multiplier: s.score.scale_mult,
     momentum_multiplier: s.score.momentum_mult,
     longevity_multiplier: s.score.longevity_mult,
     breadth_multiplier: s.score.breadth_mult,
@@ -566,8 +627,19 @@ export function liveRows(snapshot: Snapshot): PeerRow[] {
 
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
-  const { peers, globalMult } = peerStats(snapshot, model);
-  const { board, rows } = buildBoard(snapshot, peers, globalMult, model);
+  const { peers, globalMult, scaleRefTvl } = peerStats(snapshot, model);
+  // Self-calibration: reprice every pricing peer leave-one-out (its own stats rebuilt without
+  // it, scale and guard included, calibration itself excluded) and centre on the median ratio.
+  // The factor is a pure function of the snapshot, so two runs calibrate identically.
+  const pricing = snapshot.protocols.filter(isPricingPeer);
+  const ratios = pricing.map((p) => {
+    const sub: Snapshot = { ...snapshot, protocols: snapshot.protocols.filter((q) => q.slug !== p.slug) };
+    const st = peerStats(sub, model);
+    const s = scoreProtocol(p, sub, st.peers, st.globalMult, model, st.scaleRefTvl, 1);
+    return s.implied / p.mcap_usd!;
+  }).sort((a, b) => a - b);
+  const calib = ratios.length > 0 ? round4(clamp(1 / percentile(ratios, 0.5), model.calib_min, model.calib_max)) : 1;
+  const { board, rows } = buildBoard(snapshot, peers, globalMult, model, scaleRefTvl, calib);
   const live = liveRows(snapshot);
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -579,6 +651,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist_size: snapshot.watchlist.length,
     launched_size: live.length,
     global_mult: globalMult,
+    scale_ref_tvl: scaleRefTvl,
+    calib,
     peers,
     rows,
     live,
