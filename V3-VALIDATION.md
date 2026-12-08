@@ -687,3 +687,18 @@ experiments (family-conditional scale/calibration/bands, nested
 selection, same gate) run separately; 3.4 swaps in only if it beats
 3.3 held-out or, surface-only, on the presentation evidence above
 before the 12 Dec 11:00 WAT safe-swap line.
+
+### 3.4 swap executed (8 Dec 2026, user decision 07:36 WAT)
+
+Submitted 01a2546d (commit d5dbfa0f19c61f2c50e25bfbef814c27033d8ce9,
+branch v3.4). Kit check 13 passed / 0 failed (thinking_reproduces
+73.5%, 1865/2536). API-verified: stage checked, 29 checks, 0 fails;
+dev grade finished **valid=1, passed=true, judge 92.4923% (12W/0L,
+interval 89.99–95.00)** — the v2-level rating recovered with the 3.3
+model underneath (v3.2fix stood at 90.73%). Board rows byte-identical
+to 3.3; dossier 885,611 B. Standing entry is now 3.4; the 09:00 check
+reads its rating. Model-wall experiments continue separately; any
+gated model win swaps in before the 12 Dec 11:00 WAT safe line.
+Remaining gap to the 96.44% top-10 line: 3.95 points of judge rating,
+to be attacked by model gains (D2 wall) and further surface polish,
+not by accuracy claims the folds do not support.
