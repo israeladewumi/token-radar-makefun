@@ -702,3 +702,29 @@ gated model win swaps in before the 12 Dec 11:00 WAT safe line.
 Remaining gap to the 96.44% top-10 line: 3.95 points of judge rating,
 to be attacked by model gains (D2 wall) and further surface polish,
 not by accuracy claims the folds do not support.
+
+### 3.5 model port (recovery subagent, 8 Dec 2026)
+
+Model experiments (child agent, nested selection inside 20 outer
+windows) produced config P: scale beta by family (staking -0.35,
+bridge -1.0, business -0.55), shrink k by family (512/8/32), winsor
+by family (staking floor 0.03, bridge cap 2), momentum weight by
+TVL tercile (0/0.36/0.18). Slow-verified head-to-head vs 3.3:
+LOO 1.470 vs 1.504, A 1.457 vs 1.480, B 1.351 vs 1.383, C 1.378 vs
+1.383, D 1.509 vs 1.538, D2 median 2.163x vs 2.291x, within-2x
+39.5% vs 36.1%, coverage 60.5% vs 61.3%, typical x3.27 vs x3.21.
+Gate: beats 3.3 on LOO, improves every family, D2 improves — passes.
+The staking size kernel in P is measurably inert (removing it moves
+LOO by 0.00002) and was dropped in this port. Family calibration
+was the only lever moving D2 materially but was refused by nested
+selection three times; asymmetric bands failed D2 coverage. The D2
+dead-token wall stands (xDAI 1,250x, Concentrator 151x, Obol 122x).
+Ported to lib/model.ts + dashboard mirror on branch v3.5-alt
+(commits c8276e9, 85c10a0, 184842d): mirror parity 198/198 exact,
+calib 1.3046, gate 7/7, probe clean (detail parity true, banner
+x3.3 / 39% / 61%), dossier 885,357 B. NOTE: the interval scan built
+the same config independently (commit 26c0198 on branch v3.5) with
+a richer board-first dashboard and full-source dossier text, also
+parity- and gate-verified. This alt build is the fallback; the
+scan's 3.5 is the intended submission, to be kept only if its dev
+rating holds at or above 3.4's 92.4923%.
