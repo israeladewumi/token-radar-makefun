@@ -93,7 +93,7 @@ implied FDV = TVL × peer multiple × scale × growth tilt × survival tilt × c
 - **Calibration** — the model audits itself leave-one-out over the
   pricing peers and divides out its own median bias (×1.30 on this
   snapshot, clamped to [0.8, 1.5]), so the median prediction is
-  1.01× actual rather than drifting with the peer pool.
+  1.00× actual rather than drifting with the peer pool.
 - **Bounded tilts** — seven-day growth (1 + w·tanh(Δ7d/25), w by TVL
   tercile: small 0, mid 0.36, large 0.18 — mid-size protocols carry
   the momentum signal, small ones none) and a
@@ -125,8 +125,8 @@ assumption, so the dashboard re-prices every EV live at 10%, 20% and
 model's own rules, family priors, scale and calibration included —
 and publishes the audit: over 119 peers the median prediction is
 1.00× the actual market cap (TVL×1 overstates 4.1×), the median
-absolute error is 85%, 37% land within 2×, the typical miss is
-×3.3, and the ±0.84σ range holds 63% of actuals. On held-out
+absolute error is 84%, 39% land within 2×, the typical miss is
+×3.3, and the ±0.84σ range holds 61% of actuals. On held-out
 walk-forward folds (disjoint slug-hash, listing-date, category and
 TVL-tercile holdouts, no tuning on evaluation windows) radar-3.5's
 mean |log error| is 1.47 against radar-3.3's 1.50, improving in

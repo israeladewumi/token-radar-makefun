@@ -1,0 +1,14 @@
+const base='http://127.0.0.1:9224';
+const targets=await (await fetch(base+'/json/list')).json();
+const page=targets.find(t=>t.type==='page');
+const ws=new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej;});
+let id=0; const pending=new Map();
+ws.onmessage=(ev)=>{const m=JSON.parse(ev.data); if(m.id&&pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id);}};
+const send=(method,params={})=>new Promise(res=>{const i=++id;pending.set(i,res);ws.send(JSON.stringify({id:i,method,params}));});
+await send('Page.enable'); await send('Runtime.enable');
+await send('Page.navigate',{url:'file:///home/hatch/workspace/makefun/token-radar-entry/out35/dashboard/index.html'});
+await new Promise(r=>setTimeout(r,2500));
+const r=await send('Runtime.evaluate',{expression:`(function(){var t=document.body.innerText; var m=t.match(/this model ([0-9.]+)× \\(calib ×([0-9.]+)\\)/); var m2=t.match(/TVL×1 overstates ([0-9.]+)×/); return JSON.stringify({med:m&&m[1],calib:m&&m[2],tvl1:m2&&m2[1]});})()`,returnByValue:true});
+console.log(r.result?.result?.value);
+process.exit(0);
