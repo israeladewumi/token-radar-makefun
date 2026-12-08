@@ -1,10 +1,12 @@
-// Farm plans: one playbook per protocol family, parameterised by the protocol's own snapshot
-// record (category, chains, TVL, age, 7-day momentum). A plan is what a careful farmer would
-// actually do: a fresh wallet, a core position sized to the protocol, weekly touches that vary
-// like a human's, a hold long enough to cross snapshots, a points check, and a log. Every step
-// states its cost and its time; gas is priced on the cheapest chain the protocol runs on.
-// The dashboard renders these plans from data.js (structured steps per protocol), so the plan a
-// reader sees on the page is the plan board.json carries; the playbooks themselves live here.
+// Farm plans for Launch Radar: one playbook per protocol family, filled with the
+// protocol's own snapshot record (category, chains, TVL, age, 7-day momentum).
+//
+// A plan is what a careful farmer would actually do: a fresh wallet, a core
+// position sized to the protocol, weekly touches that vary like a human's, a
+// hold long enough to cross snapshots, a points check, and a log. Every step
+// states its cost and its time; gas is priced on the cheapest chain the
+// protocol runs on. Each plan also carries its transaction count and a stop
+// rule, so the dashboard can total the commitment before a reader starts.
 
 import type { SnapshotProtocol } from './model.ts';
 
@@ -16,7 +18,7 @@ export interface FarmStep {
   txs: number;
 }
 
-/** A protocol's whole farm plan: the steps, the capital they tie up, and the gas they burn. */
+/** A protocol's whole farm plan: steps, capital, gas, transactions and stop rule. */
 export interface FarmPlan {
   steps: string[];
   stepDetails: { text: string; cost: string; time: string }[];
@@ -24,15 +26,38 @@ export interface FarmPlan {
   gasTotal: number;
   holdDays: number;
   chain: string;
+  totalTxs: number;
+  stopRule: string;
   risks: string[];
 }
 
 /** Typical 2026 transaction cost in dollars by chain, for gas budgeting. */
 const GAS_USD: Record<string, number> = {
-  Ethereum: 4.5, Arbitrum: 0.12, Base: 0.06, Optimism: 0.09, Polygon: 0.03, Solana: 0.01,
-  Binance: 0.05, Avalanche: 0.06, Bitcoin: 0.9, Tron: 0.5, 'Hyperliquid L1': 0.01, Monad: 0.02,
-  Berachain: 0.05, Sonic: 0.03, 'zkSync Era': 0.08, Linea: 0.06, Scroll: 0.05, Mantle: 0.04,
-  Sei: 0.02, Aptos: 0.02, Sui: 0.02, Near: 0.01, Blast: 0.07, Mode: 0.05, Taiko: 0.06,
+  Ethereum: 4.5,
+  Arbitrum: 0.12,
+  Base: 0.06,
+  Optimism: 0.09,
+  Polygon: 0.03,
+  Solana: 0.01,
+  Binance: 0.05,
+  Avalanche: 0.06,
+  Bitcoin: 0.9,
+  Tron: 0.5,
+  'Hyperliquid L1': 0.01,
+  Monad: 0.02,
+  Berachain: 0.05,
+  Sonic: 0.03,
+  'zkSync Era': 0.08,
+  Linea: 0.06,
+  Scroll: 0.05,
+  Mantle: 0.04,
+  Sei: 0.02,
+  Aptos: 0.02,
+  Sui: 0.02,
+  Near: 0.01,
+  Blast: 0.07,
+  Mode: 0.05,
+  Taiko: 0.06,
 };
 const GAS_DEFAULT = 0.2;
 
@@ -78,9 +103,21 @@ export function familyOf(category: string | null): string {
 
 /** Base farm capital by family, scaled by the protocol's TVL tier and clamped to $50-$500. */
 const CAPITAL_BASE: Record<string, number> = {
-  lending: 250, dex: 200, perps: 150, curator: 250, basis: 200, restake: 200, cdp: 200,
-  rwa: 250, prediction: 100, chain: 100, bridge: 100, launchpad: 150, privacy: 100,
-  yield: 200, generic: 150,
+  lending: 250,
+  dex: 200,
+  perps: 150,
+  curator: 250,
+  basis: 200,
+  restake: 200,
+  cdp: 200,
+  rwa: 250,
+  prediction: 100,
+  chain: 100,
+  bridge: 100,
+  launchpad: 150,
+  privacy: 100,
+  yield: 200,
+  generic: 150,
 };
 
 export function capitalFor(p: SnapshotProtocol): number {
@@ -117,85 +154,119 @@ const RISKS: Record<string, string[]> = {
 };
 
 /**
- * Playbooks: [text, cost, time, txs] with {N} name, {C} chain, {CAP} capital, {G}/{G2}/{G3}
- * gas for 1/2/3 transactions, {H} hold days. txs 'W'/'W2'/'W3' scale with the hold's weeks.
- * The filled plans ship to the dashboard in data.js; the playbooks themselves stay here.
+ * Playbooks: [text, cost, time, txs] with {N} name, {C} chain, {CAP} capital,
+ * {G}/{G2}/{G3} gas for 1/2/3 transactions, {H} hold days. txs 'W'/'W2'/'W3'
+ * scale with the hold's weeks. The filled plans ship to the dashboard in
+ * data.js; the playbooks themselves stay here.
  */
 const PLAYBOOKS: Record<string, [string, string, string, number | string][]> = {
   lending: [
     ['Supply {CAP} of USDC to {N} on {C}, then borrow ~30% back in a second asset for two-sided activity. Keep the health factor above 1.6.', '{CAP} capital, ~{G2} gas', '15 minutes to set up', 2],
     ['Weekly: repay a slice, re-borrow a different slice, rotate collateral once. Vary amounts — round numbers and identical repeats read as a bot.', '~{G} gas a week', '10 minutes a week', 'W'],
-    ['Hold {H}+ days; top up collateral the day the health factor falls under 1.5. A liquidation ends the farm and the record.', '{CAP} stays supplied', '{H} days', 1]],
+    ['Hold {H}+ days; top up collateral the day the health factor falls under 1.5. A liquidation ends the farm and the record.', '{CAP} stays supplied', '{H} days', 1],
+  ],
   dex: [
     ['Add {CAP} of liquidity to {N}’s deepest stablecoin pair on {C}: volume credit without impermanent loss.', '{CAP} capital, ~{G2} gas', '15 minutes to set up', 2],
     ['Swap $20-$40 twice a week across 2-3 pairs, varying sizes and times. Route through {N} even when a rival is cents cheaper; volume is the metric.', '~{G2} gas a week plus fees', '10 minutes a week', 'W2'],
-    ['Keep liquidity in {H}+ days; harvest fees weekly — each harvest is a dated activity marker.', '{CAP} stays in the pool', '{H} days', 'W']],
+    ['Keep liquidity in {H}+ days; harvest fees weekly — each harvest is a dated activity marker.', '{CAP} stays in the pool', '{H} days', 'W'],
+  ],
   perps: [
     ['Deposit {CAP} of margin on {N}; open a small delta-neutral pair (equal long and short, hedged on spot or a second venue) so volume accrues without directional risk.', '{CAP} margin, ~{G3} gas', '20 minutes to set up', 3],
     ['Trade 2-4 times a week at $50-$150 notional, mixing maker and taker orders, leverage ≤3x. Consistency across weeks beats one large day.', '~{G3} gas a week plus fees', '15 minutes a week', 'W3'],
-    ['Keep the account active {H}+ days; top up margin before liquidation distance closes under 15%.', '{CAP} stays as margin', '{H} days', 1]],
+    ['Keep the account active {H}+ days; top up margin before liquidation distance closes under 15%.', '{CAP} stays as margin', '{H} days', 1],
+  ],
   curator: [
     ['Deposit {CAP} into a {N}-curated USDC vault on {C}. If curators launch, vault depositors are the natural recipients — the deposit is the farm.', '{CAP} capital, ~{G} gas', '10 minutes to set up', 1],
     ['After two weeks move ~30% into a second {N} vault: breadth reads as a real depositor and spreads curator risk.', '~{G} gas', '10 minutes, once', 1],
-    ['Hold {H}+ days. Check allocations weekly; exit if risk parameters loosen sharply — the farm is not worth a bad allocation.', '{CAP} stays deposited', '{H} days', 1]],
+    ['Hold {H}+ days. Check allocations weekly; exit if risk parameters loosen sharply — the farm is not worth a bad allocation.', '{CAP} stays deposited', '{H} days', 1],
+  ],
   basis: [
     ['Deposit {CAP} into {N}’s delta-neutral basis vault on {C}. The strategy earns funding; the deposit earns whatever points the protocol recognises.', '{CAP} capital, ~{G} gas', '10 minutes to set up', 1],
     ['Hold {H}+ days; check the funding regime weekly. Note negative-funding weeks rather than churning in and out.', '{CAP} stays deposited', '{H} days', 1],
-    ['Add a second, smaller deposit ~day 21 if funding stayed positive: staggered entries read as a depositor, not a snapshot sniper.', '~{G} gas', '5 minutes, once', 1]],
+    ['Add a second, smaller deposit ~day 21 if funding stayed positive: staggered entries read as a depositor, not a snapshot sniper.', '~{G} gas', '5 minutes, once', 1],
+  ],
   restake: [
     ['Stake {CAP} of ETH or an ETH liquid-staking token through {N} on {C}; prefer an operator offering slashing cover.', '{CAP} capital, ~{G} gas', '15 minutes to set up', 1],
     ['Delegate to 1-2 operators or AVSs, not spread thin: concentrated delegation is easier for a points program to credit.', '~{G} gas', '10 minutes, once', 1],
-    ['Hold {H}+ days and through any unbonding. Points are time-weighted; early exits forfeit the record.', '{CAP} stays staked', '{H} days plus unbonding', 1]],
+    ['Hold {H}+ days and through any unbonding. Points are time-weighted; early exits forfeit the record.', '{CAP} stays staked', '{H} days plus unbonding', 1],
+  ],
   cdp: [
     ['Deposit {CAP} of ETH or an ETH liquid-staking token as collateral in {N} on {C}; mint its stablecoin at ≤50% LTV, keeping a 40%+ liquidation buffer.', '{CAP} collateral, ~{G2} gas', '15 minutes to set up', 2],
     ['Park the minted stablecoin in {N}’s savings module if it has one: mint-and-hold, not mint-and-dump.', '~{G} gas', '5 minutes, once', 1],
-    ['Hold {H}+ days; top up collateral the day the buffer falls under 35%.', '{CAP} stays as collateral', '{H} days', 1]],
+    ['Hold {H}+ days; top up collateral the day the buffer falls under 35%.', '{CAP} stays as collateral', '{H} days', 1],
+  ],
   rwa: [
     ['Mint or buy {CAP} of {N}’s yield asset on {C} (T-bill or BTC-yield receipt); complete any KYC tier minting requires.', '{CAP} capital, ~{G} gas', '20 minutes including checks', 1],
     ['Hold the receipt {H}+ days; reinvest accrued yield monthly — each reinvestment is a dated marker.', '{CAP} stays invested', '{H} days', 1],
-    ['Keep one wallet for the whole hold: RWA claims often re-check identity against the holding wallet; a moved position can fail.', 'nothing', 'ongoing', 0]],
+    ['Keep one wallet for the whole hold: RWA claims often re-check identity against the holding wallet; a moved position can fail.', 'nothing', 'ongoing', 0],
+  ],
   prediction: [
     ['Fund {CAP} on {N}; place 3-5 small positions across markets (sports, politics, crypto), not one large bet.', '{CAP} of stakes, ~{G3} gas', '20 minutes to set up', 3],
     ['Trade weekly; rest one limit order as liquidity on a busy market if supported. Rewards weight volume plus consistency.', '~{G2} gas a week', '15 minutes a week', 'W2'],
-    ['Stay active {H}+ days; settle or roll positions as markets resolve instead of abandoning them.', '{CAP} stays in play', '{H} days', 1]],
+    ['Stay active {H}+ days; settle or roll positions as markets resolve instead of abandoning them.', '{CAP} stays in play', '{H} days', 1],
+  ],
   chain: [
     ['Bridge {CAP} onto {N}; keep a working gas balance. Week one: use three native apps — a swap, a lending deposit, a mint or identity claim if offered.', '{CAP} bridged, ~{G3} gas and fees', '30 minutes to set up', 3],
     ['Transact weekly (swap, transfer, small lend or stake). Chain airdrops reward breadth over weeks, not one large deposit.', '~{G2} gas a week', '10 minutes a week', 'W2'],
-    ['Stay active {H}+ days with some balance on-chain throughout; bridged-out wallets read as tourists.', '{CAP} stays on-chain', '{H} days', 1]],
+    ['Stay active {H}+ days with some balance on-chain throughout; bridged-out wallets read as tourists.', '{CAP} stays on-chain', '{H} days', 1],
+  ],
   bridge: [
     ['Bridge {CAP} across {N} twice in week one — out on one route, back on another — for completed round trips.', '{CAP} moved, ~{G2} gas plus fees', '20 minutes to set up', 2],
     ['Bridge monthly with varied amounts and routes; keep receipts. Bridge rewards count distinct routes and months.', '~{G} gas a month plus fees', '10 minutes a month', 2],
-    ['Use the bridged funds in one destination app for {H}+ days rather than bridging straight back out.', '{CAP} stays deployed', '{H} days', 1]],
+    ['Use the bridged funds in one destination app for {H}+ days rather than bridging straight back out.', '{CAP} stays deployed', '{H} days', 1],
+  ],
   launchpad: [
     ['Stake or deposit {CAP} into {N}’s launchpad tier on {C} at the lowest tier granting allocations.', '{CAP} capital, ~{G} gas', '15 minutes to set up', 1],
     ['Join one sale at minimum size during the hold: staking without ever buying reads as idle; one real allocation anchors the record.', 'the sale ticket plus gas', '15 minutes, once', 1],
-    ['Hold the tier {H}+ days and past any lockup; unstaking early usually forfeits allocation and points.', '{CAP} stays staked', '{H} days', 1]],
+    ['Hold the tier {H}+ days and past any lockup; unstaking early usually forfeits allocation and points.', '{CAP} stays staked', '{H} days', 1],
+  ],
   privacy: [
     ['Deposit {CAP} into {N}’s shielded pool on {C} in two tranches days apart, not one round sum.', '{CAP} capital, ~{G2} gas', '15 minutes to set up', 2],
     ['Make 2-3 shielded transfers across the hold, spaced weeks apart, so the wallet shows continued use.', '~{G} gas each', '5 minutes each', 3],
-    ['Hold {H}+ days; check the compliance posture monthly — privacy rules move fast and exits can be gated.', '{CAP} stays shielded', '{H} days', 1]],
+    ['Hold {H}+ days; check the compliance posture monthly — privacy rules move fast and exits can be gated.', '{CAP} stays shielded', '{H} days', 1],
+  ],
   yield: [
     ['Deposit {CAP} into {N}’s longest-running vault or strategy on {C}. Track record over headline APY — the farm is the deposit history.', '{CAP} capital, ~{G} gas', '10 minutes to set up', 1],
     ['Compound or claim rewards weekly; at day 14 move ~20% into a second {N} strategy for breadth.', '~{G} gas a week', '5 minutes a week', 'W'],
-    ['Hold {H}+ days. Points are time-weighted; balance age beats size spikes.', '{CAP} stays deposited', '{H} days', 1]],
+    ['Hold {H}+ days. Points are time-weighted; balance age beats size spikes.', '{CAP} stays deposited', '{H} days', 1],
+  ],
   generic: [
     ['Deposit {CAP} into {N} on {C}; use its core feature once in week one (deposit, lock, purchase or position — whatever the app is built around).', '{CAP} capital, ~{G} gas', '15 minutes to set up', 1],
     ['Repeat the core action weekly with varied amounts: a steady rhythm is the pattern reward programs are built to find.', '~{G} gas a week', '10 minutes a week', 'W'],
-    ['Keep the position open {H}+ days and through any lockup the product carries.', '{CAP} stays in place', '{H} days', 1]],
+    ['Keep the position open {H}+ days and through any lockup the product carries.', '{CAP} stays in place', '{H} days', 1],
+  ],
 };
 
 /** Fill a playbook template with one protocol's own figures. */
 function fill(tpl: string, ctx: Record<string, string>): string {
-  return tpl.replace(/\{N\}/g, ctx.N!).replace(/\{C\}/g, ctx.C!).replace(/\{CAP\}/g, ctx.CAP!)
-    .replace(/\{G3\}/g, ctx.G3!).replace(/\{G2\}/g, ctx.G2!).replace(/\{G\}/g, ctx.G!).replace(/\{H\}/g, ctx.H!);
+  return tpl
+    .replace(/\{N\}/g, ctx.N!)
+    .replace(/\{C\}/g, ctx.C!)
+    .replace(/\{CAP\}/g, ctx.CAP!)
+    .replace(/\{G3\}/g, ctx.G3!)
+    .replace(/\{G2\}/g, ctx.G2!)
+    .replace(/\{G\}/g, ctx.G!)
+    .replace(/\{H\}/g, ctx.H!);
 }
 
 /** The family's three core steps, filled with the protocol's name, chain, capital, gas and hold. */
-function familySteps(family: string, name: string, chain: string, capital: number, gas: number, hold: number): FarmStep[] {
+function familySteps(
+  family: string,
+  name: string,
+  chain: string,
+  capital: number,
+  gas: number,
+  hold: number,
+): FarmStep[] {
   const weekly = Math.max(2, Math.round(hold / 7));
   const ctx: Record<string, string> = {
-    N: name, C: chain, CAP: fmtUsd(capital),
-    G: fmtGas(gas), G2: fmtGas(gas * 2), G3: fmtGas(gas * 3), H: String(hold),
+    N: name,
+    C: chain,
+    CAP: fmtUsd(capital),
+    G: fmtGas(gas),
+    G2: fmtGas(gas * 2),
+    G3: fmtGas(gas * 3),
+    H: String(hold),
   };
   return (PLAYBOOKS[family] ?? PLAYBOOKS.generic!).map(([text, cost, time, txs]) => ({
     text: fill(text, ctx),
@@ -219,8 +290,9 @@ export function stepText(step: FarmStep): string {
 }
 
 /**
- * One protocol's farm plan, derived from its own record: family playbook, cheapest-chain routing,
- * capital scaled to its TVL, a hold from its age, and a momentum note from its 7-day change.
+ * One protocol's farm plan, derived from its own record: family playbook,
+ * cheapest-chain routing, capital scaled to its TVL, a hold from its age, a
+ * momentum note from its 7-day change, and a stop rule from its first risk.
  */
 export function farmPlan(p: SnapshotProtocol, age: number | null): FarmPlan {
   const family = familyOf(p.category);
@@ -270,6 +342,7 @@ export function farmPlan(p: SnapshotProtocol, age: number | null): FarmPlan {
     },
   );
   const txs = steps.reduce((n, s) => n + s.txs, 0);
+  const risks = RISKS[family] ?? RISKS.generic!;
   return {
     steps: steps.map(stepText),
     stepDetails: steps.map(({ text, cost, time }) => ({ text, cost, time })),
@@ -277,6 +350,8 @@ export function farmPlan(p: SnapshotProtocol, age: number | null): FarmPlan {
     gasTotal: Math.round(txs * gas * 100) / 100,
     holdDays: hold,
     chain,
-    risks: RISKS[family] ?? RISKS.generic!,
+    totalTxs: txs,
+    stopRule: `Stop and unwind if this bites: ${risks[0]!.charAt(0).toLowerCase()}${risks[0]!.slice(1)}. No airdrop pays for a liquidated or trapped position.`,
+    risks,
   };
 }

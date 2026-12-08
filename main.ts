@@ -1,12 +1,13 @@
 // Launch Radar entry (Node 22, standard library only).
 //
-// Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// eligible pre-token protocol with the model in lib/model.ts, writes the ranked board to
-// /output/board.json and the dashboard's data to /output/data.js, copies this repository's
-// dashboard/ and screenshots/ to /output, and writes /output/dossier.json with the vendored
-// make.fun library. The program runs twice in the grader and must write the same bytes: the
-// model is a pure function of the snapshot, every sort breaks ties by slug, and nothing here
-// reads a clock or a random source.
+// Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
+// scores every eligible pre-token protocol with the model in lib/model.ts,
+// writes the ranked board to /output/board.json and the dashboard's data to
+// /output/data.js, copies this repository's dashboard/ and screenshots/ to
+// /output, and writes /output/dossier.json with the vendored make.fun
+// library. The program runs twice in the grader and must write the same
+// bytes: the model is a pure function of the snapshot, every sort breaks ties
+// by slug, and nothing here reads a clock or a random source.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -85,7 +86,14 @@ for (const name of shots) {
 }
 
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
-writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
+writeFileSync(
+  join(out, 'dossier.json'),
+  buildDossier(out, {
+    text_max_bytes: TEXT_MAX_BYTES,
+    screenshots: SCREENSHOT_CAPS,
+    dashboard: { max_files: 400, max_bytes: 4_194_304 },
+  }),
+);
 
 const top = board[0]!;
 process.stdout.write(

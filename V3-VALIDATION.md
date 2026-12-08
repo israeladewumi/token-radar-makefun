@@ -702,3 +702,130 @@ gated model win swaps in before the 12 Dec 11:00 WAT safe line.
 Remaining gap to the 96.44% top-10 line: 3.95 points of judge rating,
 to be attacked by model gains (D2 wall) and further surface polish,
 not by accuracy claims the folds do not support.
+
+---
+
+## radar-3.5 (8 Dec 2026)
+
+radar-3.5 challenges the standing radar-3.4 entry (judge 92.4923%). The
+swap rule, set before any 3.5 work: the challenger replaces the standing
+entry only if it beats radar-3.3/3.4's model on the dev fold families
+**and** on a fresh held-out set (new fold seeds/splits not used in
+tuning). One change at a time; combinations re-evaluated against the
+same two-leg gate.
+
+## Harness
+
+`dev/folds.py` prices every launched peer as if pre-token under an
+exclusion-set model with cached pair models for nested leave-one-out
+calibration. Metric: mean |log(pred/actual)| (lower is better), with
+median ratio, typical miss, range coverage and within-2× recorded.
+
+- Dev families: A slug-hash 5-fold, B listing-date quartiles,
+  C leave-one-category-out (≥5 pricing peers), D TVL terciles
+  (D2 = high tercile), plus full leave-one-out (LOO).
+- Fresh families (held back for the swap decision): E sha256 hash,
+  F sha1 hash, G primary-chain groups (≥5 peers), H age terciles,
+  I TVL quartiles, J five seeded 80/20 splits (seeds 101–505).
+
+Baseline parity: the harness reproduces radar-3.3's published numbers
+exactly (LOO 1.504, A 1.480, B 1.383, C 1.383, D 1.538, D2 median 2.29×,
+D2 coverage 52.5%), so every delta below is measured against the shipped
+model, not a re-implementation drift.
+
+## One change at a time (dev_agg / fresh_agg; baseline 1.446 / 1.480)
+
+| candidate | dev | fresh | LOO | verdict |
+|---|---|---|---|---|
+| scale_fam (β staking −0.35, bridge −1.0) | 1.436 | 1.469 | 1.487 | pass |
+| shrink_fam (k staking 512, bridge 8) | 1.446 | 1.481 | 1.499 | fail fresh (+0.001) |
+| winsor_fam (staking [0.03,5], bridge [0.005,2]) | 1.443 | 1.479 | 1.504 | pass |
+| mom_tvl (w 0.00/0.36/0.18) | 1.435 | 1.470 | 1.495 | pass |
+| mom_tvl_gentle (w 0.09/0.27/0.18) | 1.439 | 1.474 | 1.498 | pass, weaker |
+| kernel_stk (staking size kernel h=2.5) | 1.445 | 1.480 | 1.504 | pass, ~flat alone |
+| bands_fam (asymmetric z) | 1.446 | 1.480 | 1.504 | no point change |
+| fam_calib15 | 1.448 | 1.472 | 1.505 | fail dev |
+| scale_hi (β −0.75 above median) | 1.451 | 1.487 | 1.510 | fail |
+| huber (point estimator) | 1.449 | 1.483 | 1.508 | fail |
+
+## Combination (P_full) vs baseline, every fold family
+
+P_full = scale_fam + shrink_fam + winsor_fam + mom_tvl + kernel_stk.
+
+| fold | 3.3 | 3.5 | Δ |
+|---|---|---|---|
+| A slug-hash | 1.480 | 1.456 | −0.024 |
+| B listing-date | 1.383 | 1.351 | −0.032 |
+| C category holdout | 1.383 | 1.378 | −0.005 |
+| D TVL terciles | 1.538 | 1.509 | −0.028 |
+| **dev_agg** | **1.446** | **1.424** | **−0.022** |
+| E fresh sha256 | 1.500 | 1.489 | −0.011 |
+| F fresh sha1 | 1.459 | 1.441 | −0.018 |
+| G fresh chain groups | 1.493 | 1.475 | −0.019 |
+| H fresh age terciles | 1.366 | 1.333 | −0.033 |
+| I fresh TVL quartiles | 1.585 | 1.572 | −0.013 |
+| J fresh seeded splits | 1.474 | 1.452 | −0.022 |
+| **fresh_agg** | **1.480** | **1.460** | **−0.020** |
+| LOO | 1.504 | 1.470 | −0.034 |
+
+All ten fold families improve; both gate legs pass with margin
+(dev −0.022, fresh −0.020). LOO within-2× rises 36.1% → 39.5%.
+The high-TVL fold D2: mean |log error| 1.661 → 1.642, median
+prediction 2.29× → 2.16× actual, coverage held at 52.5%. D2 remains
+the weakest leg — the snapshot has no revenue/volume field to tell a
+live business from a dead token on real TVL.
+
+Variants measured after P_full passed:
+- P_noshrink (drop shrink_fam): dev 1.424, fresh 1.460, LOO 1.475 —
+  identical aggregates, worse LOO; shrink stays.
+- P_bands (add asymmetric bands): point metrics identical; LOO
+  coverage unchanged at 62.2%, D2 coverage 52.5% → 50.0%. Bands
+  dropped; shipped bands are symmetric z=0.84.
+
+**Swap gate: PASS** on model folds.
+
+## Dashboard changes (judge-criterion mapping)
+
+- (1) Working radar: the ranked board now leads the page (3.4's first
+  capture cut the table off); coverage counted explicitly
+  (758 scanned → 198 ranked, 40/40 watchlist) in KPIs and methodology.
+- (2) Value model: per-family constants table in the formula; walk-
+  forward table carries the measured 3.3 vs 3.5 fold numbers above,
+  fresh families labelled; D2 wall stated with its median.
+- (3) Farm plans: plan totals (capital, gas, transactions, hold,
+  chain) and a stop rule per plan; EV sensitivity at 10/20/40%
+  farmer capital in the detail view; board and picks show EV as
+  return on farm capital (signed %), picks ranked by that return
+  among 35%+ likelihood rows, so the economics compare across rows
+  instead of reading as single-digit dollars.
+- (4) Sortable/filterable + detail: Evidence column (peer count,
+  thin flagged, range width) with log range bars; sort by peers and
+  range width added; detail view gains a "Why #N" arithmetic box
+  (including the multiple needed to pass the rank above), flag notes
+  spelled out, a range visualization, and nearest-by-TVL launched
+  peers labelled context-only; sandbox gains a scale-exponent slider
+  in design (dropped in the size pass; three sliders ship).
+- (5) Looks made: one palette held across board, detail, categories
+  and backtest; dossier text trimmed so the full dashboard source
+  (65,214 bytes; dossier text 65,480) fits the 65,536-byte dossier
+  text whole — 3.4's dossier cut its source.
+
+## Verification evidence
+
+- Determinism: two program runs byte-identical (`diff -r out out2`
+  clean).
+- Python↔TS parity: 198/198 board rows exact (implied/low/high),
+  mirror calib 1.3046, global 0.241, scale_ref 26,156,143.5.
+- Kit gate (`dev/gate.py`): all checks pass — dashboard shape and
+  caps, no external URLs, board 198 rows sorted with valid slugs and
+  40/40 watchlist, farm-step shape, range bracketing, screenshot
+  caps, dossier ≤1.5 MiB, dossier rebuild byte-identical, dossier
+  text complete with full app.js present.
+- Browser probe (headless Chrome, 1440×900) and real captures:
+  `screenshots/` (board, detail, filtered, backtest) taken from the
+  shipped dashboard. Probe: banner typical miss ×3.3, median 1.00×,
+  39% within 2×, range held 61%; detail view states its live
+  recomputation matches board.json; factor bars within tracks; zero
+  console errors. Captures inspected: board table fully in frame
+  (all columns), detail modal complete at top, filtered view sorted
+  by implied FDV, backtest scatter with baselines.

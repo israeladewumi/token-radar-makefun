@@ -17,43 +17,39 @@ scores every eligible pre-token protocol, and writes:
 
 - `board.json` — 198 ranked rows (the 40-protocol watchlist plus every other
   eligible pre-token protocol in the snapshot), each with an implied launch
-  value, a dispersion-scaled range, a launch-likelihood estimate, a farming EV, and a
-  concrete farm plan.
-- `dashboard/` — a self-contained offline page: KPI strip with a
-  backtest-credibility banner, top picks by expected value with a
-  farmer-capital sensitivity toggle (10/20/40% of TVL, showing each
-  pick's EV rank shift), the five largest implied launches with the
-  farm each asks for, search/filter/sort controls, a model sandbox
-  (peer weight plus the bounded growth/survival tilts)
-  that re-ranks the board live, a radar map, the ranked board, a
-  per-protocol detail view (an arithmetic evidence line — TVL × peer
-  multiple × scale × growth × survival × calibration — score
-  breakdown, structural flags, launched-peer anchors,
-  EV at all three farmer-capital shares, risks, farm plan), a
-  launched-peers tab, a category deep-dive (peer-multiple whisker
-  chart, dispersion, top EV pick per category), and a methodology
-  section with the full leave-one-out backtest audit and miss autopsy.
-- `screenshots/` — four captures of the dashboard (board, detail,
-  filtered board, backtest audit).
-- `dossier.json` — built with the kit's `vendor/makefun-board.ts`.
+  value, a dispersion-scaled range, a launch-likelihood estimate, a farming
+  EV, and a concrete farm plan with costed, timed steps.
+- `dashboard/` — a self-contained offline page that leads with the ranked
+  board itself: KPI strip with a backtest-credibility banner, search/filter/
+  sort controls over a table whose every row shows its evidence (pricing-peer
+  count, range width, a log-scale range bar), top picks by expected value
+  with a farmer-capital sensitivity toggle (10/20/40% of TVL), a model
+  sandbox that re-ranks the board live, a per-protocol detail view ("Why
+  #N" arithmetic, what multiple would pass the rank above, score breakdown,
+  structural flags, launched-peer anchors plus nearest-by-TVL context, EV at
+  all three farmer-capital shares, farm plan with totals and a stop rule),
+  a launched-peers tab, a category table, and a methodology section with
+  the full leave-one-out backtest audit and miss autopsy.
+- `screenshots/` — captures of the dashboard (board, detail, filtered
+  board, backtest audit).
+- `dossier.json` — built with the kit's `vendor/makefun-board.ts`; its
+  65,536-byte text holds the dashboard source whole.
 
 The dashboard recomputes every score in the browser from the same formulas
 as the program, and each detail view states whether its recomputation
 matches `board.json` exactly. At the default sandbox weights it always
 does; move a slider and the board re-ranks — nothing is hardcoded.
 
-## The model (radar-3.4)
+## The model (radar-3.5)
 
-radar-3.4 keeps radar-3.3's model exactly — same peer rules, family
-priors, scale, calibration and bands, so every backtest number below
-is 3.3's — and improves the judge surface: a computed "Largest
-implied launches" strip beside the EV picks, a detail view with no
-raw scrollbar, reframed captures, and a dossier trimmed from
-979KB to 886KB. The head-to-head that justified the swap chain is in
-`V3-VALIDATION.md`: against radar-2.1 (the 92.5% dev-rated entry),
-3.3's held-out mean |log error| is 1.50 vs 1.78, improving in every
-fold family, with the high-TVL fold's median prediction 2.3× vs
-6.4×.
+radar-3.5 makes the peer pricing family-conditional: what a unit of TVL is
+worth depends on what the TVL *is*. Every change was measured one at a time
+against radar-3.3 on four dev fold families, then the combination had to
+beat 3.3 again on six fresh fold families that played no part in picking
+any constant (`V3-VALIDATION.md`). Measured: mean |log error| 1.424 vs
+1.446 on the dev families, 1.460 vs 1.480 on the fresh families, 1.470 vs
+1.504 leave-one-out, improving in all ten fold families; the high-TVL
+fold's median prediction improves from 2.29× to 2.16× actual.
 
 Implied launch value (fully diluted):
 
@@ -62,94 +58,63 @@ implied FDV = TVL × peer multiple × scale × growth tilt × survival tilt × c
 ```
 
 - **Peer multiple** — the trimmed geometric mean of launched peers'
-  market-cap/TVL in the same category (versioned deployments set aside:
-  a version slice's TVL is not the business its token prices),
-  winsorized to [0.005, 5], extremes dropped at 5+ peers, blended
-  in log space by sample size (weight n/(n+32)) toward a family
-  prior, clamped to [0.02, 2.5]. The prior is the global median
-  multiple (0.24×), blended toward the median of the category's own
-  family: staking-principal categories (Staking Pool, Liquid
-  Staking, Restaking and kin — TVL the market prices near zero) and
-  bridge categories (escrow TVL) shrink toward their family's
-  median, not the global one, so thin staking evidence is never
-  averaged up into revenue and bridge evidence is never averaged
-  down. The range is the point multiple scaled by exp(±0.84σ), σ
-  the category's log-dispersion of peer multiples shrunk toward
-  the global dispersion. A versioned target is priced as its whole
-  business: its recorded market cap is the family token's, so the
-  multiple reads the family's total TVL across every same-stem
-  deployment.
-- **Scale** — value grows sublinearly in TVL: (TVL / $26.2M)^−0.55,
-  clamped to [0.35, 2.5], the reference being the median pricing-peer
-  TVL. Nested walk-forward folds picked the −0.55 exponent in 12 of
-  20 outer folds (the −0.50..−0.60 plateau is flat); the fixed
-  exponent beat runtime-fitted within-category exponents, which
-  were fragile on TVL-tercile holdouts.
-- **Calibration** — the model audits itself leave-one-out over the
-  pricing peers and divides out its own median bias (×1.28 on this
-  snapshot, clamped to [0.8, 1.5]), so the median prediction is
-  1.00× actual rather than drifting with the peer pool.
-- **Bounded tilts** — seven-day growth (1 + 0.18·tanh(Δ7d/25)) and a
-  survival curve over tokenless age, normalized to 1.0 at 420 days.
-  radar-2.1 ran these at full strength and overfit (median prediction
-  1.18× actual); walk-forward validation over disjoint folds
-  (slug-hash, listing-date, category and TVL holdouts, no tuning on
-  evaluation windows) set the half-strength weights shipped here,
-  which hold or improve held-out error in every fold family. Chain
-  breadth stays out of the price — it never earned its keep. The
-  dashboard sandbox varies both tilts live.
-- **Structural flags** — rows whose category evidence is weak carry
-  flags: staking-family or bridge-family prior (the multiple leans
-  on the family's median, not the global one), TVL-light peers
-  (a peer prices at 5× TVL or more — volume or fees the snapshot
-  cannot see, the prediction-market shape), thin peer evidence
-  (under 3 pricing peers), wide dispersion (p80/p20 over 10×).
+  market-cap/TVL in the same category (versioned deployments set aside),
+  winsorized per family (business [0.005, 5], staking [0.03, 5], bridge
+  [0.005, 2] — dead staking multiples below 0.03 no longer drag staking
+  prices to zero), extremes dropped at 5+ peers, blended in log space
+  toward a family prior with a per-family strength (k = 32 business,
+  512 staking, 8 bridge): thin staking categories lean on the
+  staking-family median instead of their own noisy mean, bridge
+  categories trust their own mean sooner. Staking rows with 3+ peers
+  price from a log-TVL size kernel over the staking family (half-width
+  2.5), because staking multiples vary with size more than with
+  category labels. The range is the point multiple scaled by
+  exp(±0.84σ), σ the category's log-dispersion shrunk toward the
+  global dispersion. Per-family asymmetric bands were measured and
+  dropped — they moved no point estimate and cost high-TVL coverage.
+  A versioned target is priced as its whole business: its recorded
+  market cap is the family token's, so the multiple reads the
+  family's total TVL.
+- **Scale** — (TVL / $26.2M peer-median TVL)^β, clamped to [0.35, 2.5],
+  with β per family: business −0.55, staking −0.35, bridge −1.0.
+  Escrow TVL scales worst of all; staked principal scales gentlest.
+  Nested walk-forward folds picked these exponents.
+- **Growth tilt** — 1 + w·tanh(Δ7d/25) with w by TVL tercile
+  (0.00 / 0.36 / 0.18): seven-day growth carries no pricing signal
+  for the smallest protocols, whose TVL moves are mostly noise, and
+  its strongest signal in the middle tercile. It drives launch
+  likelihood at every size.
+- **Calibration** — the model reprices every pricing peer leave-one-out
+  and divides out its own median bias (×1.30 on this snapshot, clamped
+  to [0.8, 1.5]), so the median prediction is 1.00× actual.
+- **Structural flags** — staking-family or bridge-family prior,
+  TVL-light peers (a peer prices at 5× TVL or more), thin peer
+  evidence (under 3 pricing peers), wide dispersion (p80/p20 over
+  10×). Each flag is spelled out in the detail view, not tooltip-only.
 
 Launch likelihood (0–100) is a logistic score over the category launch
 rate, a tokenless-age hump peaking near 420 days, log-TVL scale, and
 momentum. Farming EV assumes a 6–12% airdrop allocation (scaled by the
 category launch rate) shared over farmer capital, minus the plan's gas
-on the protocol's cheapest chain. Farmer capital is a stated
-assumption, so the dashboard re-prices every EV live at 10%, 20% and
-40% of TVL and shows how the pick order shifts.
+on the protocol's cheapest chain, re-priced live at 10%, 20% and 40% of
+TVL.
 
 **Backtest.** The dashboard reprices every launched peer leave-one-out
-— priced as if pre-token, from the other pricing peers, under the
-model's own rules, family priors, scale and calibration included —
-and publishes the audit: over 119 peers the median prediction is
-1.00× the actual market cap (TVL×1 overstates 4.1×), the median
-absolute error is 85%, 37% land within 2×, the typical miss is
-×3.3, and the ±0.84σ range holds 63% of actuals. On held-out
-walk-forward folds (disjoint slug-hash, listing-date, category and
-TVL-tercile holdouts, no tuning on evaluation windows) radar-3.3's
-mean |log error| is 1.50 against radar-3.2's 1.56, improving in
-every fold family (1.62→1.48, 1.46→1.38, 1.58→1.38, 1.70→1.54),
-with 36% of held-out peers within 2× (was 27%), coverage at 61%
-against the 60% nominal, and the median prediction centred at
-1.00×; the methodology section carries the table. Every radar-3.3
-parameter was picked by nested walk-forward validation — inner
-folds inside each of 20 outer training windows, shipped values the
-modal picks — so no constant was tuned on the folds it is judged
-by. The high-TVL tercile fold remains the weakest: its median
-prediction is 2.3× actual, because the snapshot carries no
-revenue or volume field to separate scale from business quality,
-and near-dead tokens on real TVL are indistinguishable from live
-ones in the fields that exist; the audit names that wall instead
-of hiding it.
-A miss-autopsy panel diagnoses the five worst misses structurally
-(dead tokens, bridge escrow, staked principal, TVL-light businesses)
-and states what the model does about each. Dead-token
-downweighting, seven-day-decay peer weighting, TVL-light priors,
-size kernels and category-share tilts were all tested against the
-folds and rejected — each raised held-out error in at least one
-fold family (`V3-VALIDATION.md`). The page recomputes the audit
-from the snapshot on every load.
+under the model's own rules and publishes the audit with a miss autopsy
+of the five worst, each diagnosed structurally (dead tokens, bridge
+escrow, staked principal, TVL-light businesses). The high-TVL tercile
+fold remains the weakest — its median prediction is 2.16× actual,
+because the snapshot carries no revenue or volume field to separate
+scale from business quality, and near-dead tokens on real TVL are
+indistinguishable from live ones in the fields that exist; the audit
+names that wall instead of hiding it.
 
 Farm plans come from 15 category playbooks (lending, DEX, perps, curators,
 basis trading, restaking, CDP, RWA, prediction markets, chains, bridges,
 launchpads, privacy, yield, generic), each step carrying its cost and
 time, with capital sized by TVL tier, gas priced per chain, hold periods
-set by protocol age, and momentum-aware urgency or caution steps.
+set by protocol age, plan totals (capital, gas, transactions, hold,
+chain), and a stop rule drawn from the plan's first risk.
 
 "Records no token" means the snapshot records no market cap, CoinGecko id
 or symbol for the protocol — not a claim about its plans. Estimates, not
@@ -174,6 +139,7 @@ runs on the same snapshot write identical bytes.
   code is mirrored in the page so the browser recomputes the board).
 - `screenshots/` — dashboard captures for the dossier.
 - `vendor/makefun-board.ts` — the kit's dossier builder, unmodified.
+- `dev/` — fold harness, candidate evaluations, parity and gate checks.
 
 ## License
 
