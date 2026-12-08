@@ -42,7 +42,18 @@ as the program, and each detail view states whether its recomputation
 matches `board.json` exactly. At the default sandbox weights it always
 does; move a slider and the board re-ranks — nothing is hardcoded.
 
-## The model (radar-3.3)
+## The model (radar-3.4)
+
+radar-3.4 keeps radar-3.3's model exactly — same peer rules, family
+priors, scale, calibration and bands, so every backtest number below
+is 3.3's — and improves the judge surface: a computed "Largest
+implied launches" strip beside the EV picks, a detail view with no
+raw scrollbar, reframed captures, and a dossier trimmed from
+979KB to 886KB. The head-to-head that justified the swap chain is in
+`V3-VALIDATION.md`: against radar-2.1 (the 92.5% dev-rated entry),
+3.3's held-out mean |log error| is 1.50 vs 1.78, improving in every
+fold family, with the high-TVL fold's median prediction 2.3× vs
+6.4×.
 
 Implied launch value (fully diluted):
 

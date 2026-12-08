@@ -126,7 +126,7 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  version: 'radar-3.3',
+  version: 'radar-3.4',
   peer_shrink_k: 32,
   peer_mult_min: 0.02,
   peer_mult_max: 2.5,
