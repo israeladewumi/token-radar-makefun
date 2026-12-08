@@ -632,3 +632,58 @@ rating before the 14 Dec 11:00 WAT close. Commits on branch
 `v3` over `1a1761c`: model, dashboard, bands, screenshots +
 README, plus this record. Local only; nothing pushed or
 submitted by the builder.
+
+## Recovery plan (8 Dec 2026, user-approved): v3.3 vs v2 head-to-head, swap, 3.4 surface
+
+Context: the standing v3.2 validity-fix entry (01a25156) rated 90.73%
+on dev heats, below v2's 92.4923%, despite better held-out folds. The
+user directed: run the never-run v3.3-vs-v2 comparison, act on the
+gate, and build the next version toward the 96.44% top-10 line with
+the dossier surface treated as part of the score.
+
+### Step 1 — v3.3 vs v2, one harness (dev/h2h_v33_v2.py, mirror parity 198/198)
+
+| Model | LOO | median | typical | coverage | within-2× | A | B | C | D | D2 med / cov |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v2 (mirror) | 1.782 | 1.168× | ×5.00 | 38.7% | 25.2% | 1.760 | 1.645 | 1.661 | 1.880 | 6.389× / 30.0% |
+| v3.2 (standing model) | 1.561 | 0.997× | ×3.71 | 63.9% | 26.9% | 1.623 | 1.459 | 1.575 | 1.703 | 2.888× / 40.0% |
+| **v3.3 (shipped config)** | **1.504** | **1.005×** | **×3.21** | **61.3%** | **36.1%** | **1.480** | **1.383** | **1.383** | **1.538** | **2.291× / 52.5%** |
+
+Per-family coverage v3.3 vs v2: A 60.5/42.0, B 64.4/48.3, C 73.0/48.6,
+D 61.3/37.8. LOO paired: v3.3 beats v2 on 77/119 peers. **Gate: v3.3
+clears** — LOO win, no family lost, D2 median 2.291× vs 6.389×. The
+numbers reproduce the 3.3 record's table exactly (same harness).
+
+### Step 2 — authorship repair and swap
+
+The refused submission (01a252ff, thinking_reproduces 20.3%) traced to
+bundle v6 carrying the wrong session set (0.0% on recheck). Rebundling
+with the builder sessions named (4e95ed19 v3.3, 87aec21c v3.2,
+5b90cfdd hardening, ac549e11 parent, plus family discovery) gives
+thinking_reproduces 72.3% (1703/2355) and thinking_revised pass —
+no file rewrites needed, model byte-identical. Kit check 13 passed,
+0 failed. Submitted as 01a25444 (commit 1776bac, branch v3.3-submit);
+stage checked, 29 checks, 0 fails. Dev validity (valid=1) to be
+confirmed on grade completion; the 7/7 gate was reproduced on this
+exact artifact in the 3.3 record. Commit reconciliation: ae5f00a is
+the scan's repair commit on remote branch v3; 1776bac is the shipped
+3.3 HEAD and is what was submitted.
+
+### Step 3 — 3.4 surface (model experiments separate)
+
+Judge-surface comparison v2 vs v3.3 (screenshots read side by side):
+v3.3's board and backtest read stronger, but (1) the detail modal
+showed a raw scrollbar on its right edge, (2) the filtered capture
+started mid-page with no filter controls in frame, (3) top-pick cards
+surface small FDVs ($3–11M) where v2's showed $596–937M, and (4) the
+dossier was 979,134 B vs v2's 837,419 B. Fixes on branch v3.4:
+modal scrollbars hidden (dialog + detail body), a computed "Largest
+implied launches" strip (top 5 by FDV with range, likelihood, farm),
+filtered capture reframed (controls with Lending selected, sandbox,
+radar map, rows), detail reframed at 1440×1440, JPEG q80. Result:
+gate 7/7, board byte-identical to 3.3 (model untouched), dossier
+885,619 B, zero console errors, detail parity probe green. Model-wall
+experiments (family-conditional scale/calibration/bands, nested
+selection, same gate) run separately; 3.4 swaps in only if it beats
+3.3 held-out or, surface-only, on the presentation evidence above
+before the 12 Dec 11:00 WAT safe-swap line.

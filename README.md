@@ -22,7 +22,8 @@ scores every eligible pre-token protocol, and writes:
 - `dashboard/` — a self-contained offline page: KPI strip with a
   backtest-credibility banner, top picks by expected value with a
   farmer-capital sensitivity toggle (10/20/40% of TVL, showing each
-  pick's EV rank shift), search/filter/sort controls, a model sandbox
+  pick's EV rank shift), the five largest implied launches with the
+  farm each asks for, search/filter/sort controls, a model sandbox
   (peer weight plus the bounded growth/survival tilts)
   that re-ranks the board live, a radar map, the ranked board, a
   per-protocol detail view (an arithmetic evidence line — TVL × peer

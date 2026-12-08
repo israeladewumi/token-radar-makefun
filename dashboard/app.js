@@ -123,6 +123,13 @@
     return '<section><div class="sec-head"><h2>Top picks by expected value</h2>' + '<span class="sub">Best EV at 35%+ likelihood.' + (state.fc !== 0.2 ? ' At ' + Math.round(state.fc * 100) + '% the order shifts; cards show EV rank at 20%.' : '') + '</span><span class="spacer"></span>' +
       '<span class="fc-label">Farmer capital</span><span class="fc-seg" role="group" aria-label="Farmer capital share of TVL">' +
       [0.1, 0.2, 0.4].map(function (f) { return '<button type="button" class="btn" data-fc="' + f + '" aria-pressed="' + (state.fc === f) + '">' + Math.round(f * 100) + '% of TVL</button>'; }).join('') + '</span></div>' +
+      '<div class="picks">' + cards + '</div></section>'; } function biggestHtml() { var top = scored.slice().sort(function (a, b) { return b.s.implied - a.s.implied; }).slice(0, 5);
+    var cards = top.map(function (e) { var r = e.row, s = e.s;
+      function num(k, v, cls) { return '<span><span class="k">' + k + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + v + '</span></span>'; }
+      return '<button type="button" class="pick" data-open="' + esc(r.slug) + '"><span class="rank">BOARD #' + e.rank + (r.watchlist ? ' · WATCHLIST' : '') + '</span>' +
+        '<div class="name">' + esc(r.name) + '</div><div class="cat">' + esc(r.category || 'Uncategorised') + ' · ' + esc(s.plan.chain) + '</div><div class="nums">' + num('Implied FDV', fmtUsd(s.implied)) + num('Range', fmtUsd(s.impliedLow) + ' – ' + fmtUsd(s.impliedHigh)) +
+        num('Likelihood', s.likelihood.toFixed(0) + '%') + num('Farm', fmtUsdFull(s.plan.capital) + ' · ' + s.plan.holdDays + 'd') + '</div></button>'; }).join('');
+    return '<section><div class="sec-head"><h2>Largest implied launches</h2>' + '<span class="sub">The five biggest launch values on the board, with the farm each one asks for.</span></div>' +
       '<div class="picks">' + cards + '</div></section>'; } function controlsHtml() { function opts(list, cur, label) { return '<option value="">' + label + '</option>' + list.map(function (c) {
         return '<option value="' + esc(c.name) + '"' + (cur === c.name ? ' selected' : '') + '>' + esc(c.name) + ' (' + c.n + ')</option>'; }).join(''); }
     var costs = [['', 'Any budget'], ['100', 'Up to $100'], ['200', 'Up to $200'], ['350', 'Up to $350'], ['500', 'Up to $500']];
@@ -281,7 +288,7 @@
   } function footerHtml() {
     return '<footer><p>Launch Radar, for the make.fun token launch radar bounty. Data: ' + esc(DATA.source) + ' snapshot, ' + esc(DATA.as_of) + ' (' + DATA.scanned + ' protocols). “Records no token” means none in the snapshot.</p>' +
       '<p>Estimates, not financial advice. Never farm with money you cannot lose, or pay to claim an airdrop.</p></footer>';
-  } function render(keepFocus) { var focusId = keepFocus && document.activeElement ? document.activeElement.id : null; var sel = focusId === 'f-q' ? document.activeElement.selectionStart : null; app.innerHTML = headerHtml() + picksHtml() +
+  } function render(keepFocus) { var focusId = keepFocus && document.activeElement ? document.activeElement.id : null; var sel = focusId === 'f-q' ? document.activeElement.selectionStart : null; app.innerHTML = headerHtml() + picksHtml() + biggestHtml() +
       '<section id="board"><div class="sec-head"><h2>The board</h2><span class="sub">' + DATA.rows.length + ' pre-token protocols by implied value. Click a row for its plan.</span><span class="spacer"></span>' +
       '<div class="tabs">' + btn('tab-board', 'Pre-token board', '', ' aria-pressed="' + (state.tab === 'board') + '"') + btn('tab-live', 'Launched peers', '', ' aria-pressed="' + (state.tab === 'live') + '"') + '</div></div>' +
       (state.tab === 'board' ? controlsHtml() + sandboxHtml() + mapHtml() + '<div class="mt14">' + boardHtml() + '</div>' : liveHtml()) + '</section>' + categoriesHtml() + methodologyHtml() + footerHtml(); if (focusId) { var fe = el(focusId);
