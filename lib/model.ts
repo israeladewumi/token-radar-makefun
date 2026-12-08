@@ -8,21 +8,25 @@
 // Implied value (what the token would be worth if the protocol's record stayed as it is) is priced
 // the way the market prices launched peers, from the snapshot's own figures only:
 //
-//   peerMult   trimmed geometric mean of mcap/TVL over launched peers (multiples winsorized to
-//              [0.005, 5] so a peer whose TVL understates its business cannot price a category;
+//   peerMult   trimmed geometric mean of mcap/TVL over launched peers (multiples winsorized
+//              by family — staking floor 0.03, bridge cap 2, else [0.005, 5] — so a peer whose
+//              TVL understates its business cannot price a category;
 //              versioned deployments are set aside, since a version slice's TVL is not the
 //              business its token prices; with 5+ peers the single highest and lowest multiple
 //              are dropped before averaging in log space), blended toward a family prior in log
-//              space by peer count (w = n/(n+32)). The prior is the global median multiple,
+//              space by peer count (w = n/(n+k), k by family: staking 512 — nine near-zero
+//              multiples carry no category signal past the family — bridge 8, business 32).
+//              The prior is the global median multiple,
 //              blended toward the median of the category's own family: staking-principal
 //              categories (Staking Pool, Liquid Staking, Restaking and kin, whose TVL is
 //              principal the market prices near zero) and bridge categories (escrow TVL) shrink
 //              toward their family's median, not the global one, so thin staking evidence is
 //              never averaged up into revenue and bridge evidence is never averaged down
-//   scaleMult  (TVL / peer-median TVL)^-0.55, clamped to [0.35, 2.5]: larger protocols price at
-//              lower multiples of TVL, so value grows sublinearly in it. Nested walk-forward
-//              folds picked -0.55 in 12 of 20 outer folds (the -0.50..-0.60 plateau is flat)
-//   growthTilt 1 + 0.18 * tanh(change_7d / 25)   (seven-day TVL growth, saturating, bounded)
+//   scaleMult  (TVL / peer-median TVL)^beta, beta by family (staking -0.35, bridge -1.0,
+//              business -0.55), clamped to [0.35, 2.5]: larger protocols price at lower
+//              multiples of TVL, so value grows sublinearly in it, hardest for bridge escrow
+//   growthTilt 1 + w * tanh(change_7d / 25), w by TVL tercile (small 0, mid 0.36, large
+//              0.18): mid-size protocols carry the momentum signal, small ones none
 //   ageTilt    survival curve over tokenless age, normalized to 1.0 at 420 days:
 //              (0.78 + 0.21 * (1 - exp(-age/540))) / (0.78 + 0.21 * (1 - exp(-420/540)))
 //   calib      the model reprices every pricing peer leave-one-out and divides by the median
@@ -54,13 +58,14 @@
 // likelihood, and a farmer's share is their capital over an assumed farmer capital of 20% of TVL.
 // Every constant is stated in the dashboard's methodology; no protocol name is ever special-cased.
 //
-// radar-3.3's peer rules were selected by nested walk-forward validation: every parameter
-// below was picked by inner folds inside each of 20 outer training windows, and the shipped
-// values are the modal picks (family blend 16/20, scale exponent -0.55, shrink k=32). Against
-// radar-3.2 on identical held-out folds, mean |log error| falls from 1.62/1.46/1.58/1.70 to
-// 1.48/1.38/1.38/1.54 across the slug-hash, listing-date, category and TVL families, the
-// typical miss tightens from x3.7 to x3.2, and 36% of held-out peers land within 2x of actual
-// (was 27%). The high-TVL tercile fold still overpredicts at a 2.3x median — the snapshot
+// radar-3.5's family-conditional constants were selected the same way radar-3.3's were:
+// nested walk-forward validation, every parameter picked by inner folds inside each of 20
+// outer training windows, shipped values the modal picks. Against radar-3.3 on identical
+// held-out folds, mean |log error| falls from 1.48/1.38/1.38/1.54 to 1.46/1.35/1.38/1.51
+// across the slug-hash, listing-date, category and TVL families (leave-one-out 1.50 -> 1.47),
+// and 40% of held-out peers land within 2x of actual (was 36%); the typical miss is x3.3
+// (was x3.2 — the gains concentrate on the large misses). The high-TVL tercile fold still
+// overpredicts at a 2.2x median — the snapshot
 // carries no revenue or volume field to separate scale from business quality, and the audit
 // names that wall rather than hiding it (V3-VALIDATION.md). The dashboard shows the full
 // backtest, misses included, with a structural autopsy of the worst five.
@@ -94,17 +99,26 @@ export interface Snapshot {
 export interface ModelConstants {
   version: string;
   peer_shrink_k: number;
+  shrink_k_staking: number;
+  shrink_k_bridge: number;
+  winsor_staking_lo: number;
+  winsor_bridge_hi: number;
   peer_mult_min: number;
   peer_mult_max: number;
   family_blend_k: number;
   band_z: number;
   band_sigma_k: number;
   scale_beta: number;
+  scale_beta_staking: number;
+  scale_beta_bridge: number;
   scale_min: number;
   scale_max: number;
   calib_min: number;
   calib_max: number;
   momentum_weight: number;
+  momentum_w_small: number;
+  momentum_w_mid: number;
+  momentum_w_large: number;
   momentum_scale: number;
   longevity_base: number;
   longevity_gain: number;
@@ -126,19 +140,28 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  version: 'radar-3.4',
+  version: 'radar-3.5',
   peer_shrink_k: 32,
+  shrink_k_staking: 512,
+  shrink_k_bridge: 8,
+  winsor_staking_lo: 0.03,
+  winsor_bridge_hi: 2,
   peer_mult_min: 0.02,
   peer_mult_max: 2.5,
   family_blend_k: 4,
   band_z: 0.84,
   band_sigma_k: 8,
   scale_beta: -0.55,
+  scale_beta_staking: -0.35,
+  scale_beta_bridge: -1.0,
   scale_min: 0.35,
   scale_max: 2.5,
   calib_min: 0.8,
   calib_max: 1.5,
   momentum_weight: 0.18,
+  momentum_w_small: 0.0,
+  momentum_w_mid: 0.36,
+  momentum_w_large: 0.18,
   momentum_scale: 25,
   longevity_base: 0.78,
   longevity_gain: 0.21,
@@ -291,6 +314,7 @@ export interface RadarData {
   launched_size: number;
   global_mult: number;
   scale_ref_tvl: number;
+  tvl_terciles: { t1: number; t2: number };
   calib: number;
   peers: PeerStats[];
   rows: RadarRow[];
@@ -407,13 +431,18 @@ export function familyTvl(p: SnapshotProtocol, snapshot: Snapshot): number | nul
 }
 
 /** Peer statistics per category: launched share, mcap/TVL quartiles, and the shrunk multiple. */
-export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { peers: PeerStats[]; globalMult: number; scaleRefTvl: number } {
+export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { peers: PeerStats[]; globalMult: number; scaleRefTvl: number; tvlTerciles: { t1: number; t2: number } } {
   // Multiples are winsorized before any quartile: a peer at 400x TVL is a business TVL does not
   // measure (a prediction market's volume, a locker's fees), and one such peer must not price
-  // a whole category.
-  const winsor = (m: number): number => clamp(m, 0.005, 5);
+  // a whole category. Bounds are family-aware (nested-selected): staking multiples floor at
+  // 0.03 (sub-0.03 prints are dust, not evidence), bridge multiples cap at 2 (escrow above
+  // that is a chain token wearing a bridge's name).
+  const winsorFor = (m: number, family: string): number =>
+    family === 'staking' ? clamp(m, model.winsor_staking_lo, 5)
+      : family === 'bridge' ? clamp(m, 0.005, model.winsor_bridge_hi)
+        : clamp(m, 0.005, 5);
   const pricing = snapshot.protocols.filter(isPricingPeer);
-  const globalMults = pricing.map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
+  const globalMults = pricing.map((p) => winsorFor(p.mcap_usd! / p.tvl_usd, categoryFamily(p.category ?? 'Uncategorised'))).sort((a, b) => a - b);
   const globalMedian = percentile(globalMults, 0.5);
   const globalP20 = percentile(globalMults, 0.2);
   const globalP80 = percentile(globalMults, 0.8);
@@ -422,7 +451,7 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
   // nothing like businesses, so their thin categories lean on their own family's evidence.
   const familyPool = (family: string): { n: number; median: number; p20: number; p80: number } | null => {
     const ms = pricing.filter((p) => categoryFamily(p.category ?? 'Uncategorised') === family)
-      .map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
+      .map((p) => winsorFor(p.mcap_usd! / p.tvl_usd, family)).sort((a, b) => a - b);
     return ms.length > 0 ? { n: ms.length, median: percentile(ms, 0.5), p20: percentile(ms, 0.2), p80: percentile(ms, 0.8) } : null;
   };
   const pools = { staking: familyPool('staking'), bridge: familyPool('bridge') };
@@ -444,6 +473,10 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
   // The scale exponent's reference: the median pricing peer's TVL, so the factor is 1.0 for a
   // median-sized protocol and tilts only by relative size.
   const scaleRefTvl = percentile(pricing.map((p) => p.tvl_usd).sort((a, b) => a - b), 0.5);
+  // TVL terciles of the pricing peers: the growth tilt's weight is tercile-conditional
+  // (nested-selected: mid-size protocols carry the momentum signal; small ones none).
+  const pricingTvls = pricing.map((p) => p.tvl_usd).sort((a, b) => a - b);
+  const tvlTerciles = { t1: percentile(pricingTvls, 1 / 3), t2: percentile(pricingTvls, 2 / 3) };
   const byCategory = new Map<string, SnapshotProtocol[]>();
   for (const p of snapshot.protocols) {
     const key = p.category ?? 'Uncategorised';
@@ -453,15 +486,20 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
   }
   // Multiples blend in log space: a ratio's midpoint is geometric, so a category at 0.1x and the
   // global 0.25x meet near 0.16x, not 0.18x, and thin categories stay closer to the prior.
-  const shrink = (value: number | null, prior: number, n: number): number => {
+  // Shrinkage strength is family-conditional (nested-selected): staking categories lean
+  // almost entirely on their family prior (k=512 — nine peers of near-zero multiples carry
+  // no category-level signal beyond the family), bridges trust their own peers sooner (k=8).
+  const shrinkKFor = (family: string): number =>
+    family === 'staking' ? model.shrink_k_staking : family === 'bridge' ? model.shrink_k_bridge : model.peer_shrink_k;
+  const shrink = (value: number | null, prior: number, n: number, family: string): number => {
     if (value === null || n === 0) return round4(clamp(prior, model.peer_mult_min, model.peer_mult_max));
-    const w = n / (n + model.peer_shrink_k);
+    const w = n / (n + shrinkKFor(family));
     return round4(clamp(Math.exp(w * Math.log(value) + (1 - w) * Math.log(prior)), model.peer_mult_min, model.peer_mult_max));
   };
   const peers: PeerStats[] = [];
   for (const [category, list] of byCategory) {
     const launched = list.filter((p) => !isPreToken(p)).length;
-    const mults = list.filter(isPricingPeer).map((p) => winsor(p.mcap_usd! / p.tvl_usd)).sort((a, b) => a - b);
+    const mults = list.filter(isPricingPeer).map((p) => winsorFor(p.mcap_usd! / p.tvl_usd, categoryFamily(category))).sort((a, b) => a - b);
     const n = mults.length;
     const median = n > 0 ? percentile(mults, 0.5) : null;
     const trimmed = trimmedMean(mults);
@@ -471,7 +509,7 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     const p80 = n > 0 ? percentile(mults, 0.8) : null;
     const ages = list.filter(isEligible).map((p) => ageDays(snapshot.as_of, p.listed_at)).filter((a): a is number => a !== null);
     const prior = priorFor(category);
-    const mult = shrink(trimmed, prior, n);
+    const mult = shrink(trimmed, prior, n, categoryFamily(category));
     const sigma = (n * (n >= 2 ? logSpread(mults) : globalSigma) + model.band_sigma_k * globalSigma) / (n + model.band_sigma_k);
     const rawMax = n > 0 ? Math.max(...list.filter(isPricingPeer).map((p) => p.mcap_usd! / p.tvl_usd)) : null;
     peers.push({
@@ -497,7 +535,7 @@ export function peerStats(snapshot: Snapshot, model: ModelConstants = MODEL): { 
     });
   }
   peers.sort((a, b) => (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
-  return { peers, globalMult: round4(globalMedian), scaleRefTvl };
+  return { peers, globalMult: round4(globalMedian), scaleRefTvl, tvlTerciles };
 }
 
 /** The peer stats a protocol prices against: its category's, or a neutral global fallback. */
@@ -520,12 +558,15 @@ function ageHump(age: number, model: ModelConstants): number {
 }
 
 /** One protocol's implied value, range, likelihood and expected pool under the model. */
-export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL, scaleRefTvl: number = 1, calib: number = 1): Score {
+export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL, scaleRefTvl: number = 1, calib: number = 1, tvlTerciles: { t1: number; t2: number } = { t1: 0, t2: 0 }): Score {
   const stats = statsFor(p, peers, globalMult);
   const age = ageDays(snapshot.as_of, p.listed_at);
   const ageUsed = age ?? stats.median_age_days ?? 365;
   const growth = p.change_7d !== null && Number.isFinite(p.change_7d) ? p.change_7d : 0;
-  const momentumMult = round4(1 + model.momentum_weight * Math.tanh(growth / model.momentum_scale));
+  // The growth tilt's weight is TVL-tercile-conditional (nested-selected): mid-size
+  // protocols carry the momentum signal, small ones none, large ones half strength.
+  const momW = p.tvl_usd <= tvlTerciles.t1 ? model.momentum_w_small : p.tvl_usd <= tvlTerciles.t2 ? model.momentum_w_mid : model.momentum_w_large;
+  const momentumMult = round4(1 + momW * Math.tanh(growth / model.momentum_scale));
   // The survival tilt is normalized to 1.0 at the age peak, so it tilts the price by how long
   // a protocol has run tokenless without moving the model's overall calibration.
   const survival = (age: number): number => model.longevity_base + model.longevity_gain * (1 - Math.exp(-age / model.longevity_tau_days));
@@ -537,7 +578,11 @@ export function scoreProtocol(p: SnapshotProtocol, snapshot: Snapshot, peers: Pe
   const effTvl = VERSIONED.test(p.name) ? (familyTvl(p, snapshot) ?? p.tvl_usd) : p.tvl_usd;
   // The scale factor prices relative size: the peers' multiples fall as TVL rises, so value
   // grows sublinearly in TVL. It scales the point and both range ends alike.
-  const scaleMult = round4(clamp(Math.pow(effTvl / Math.max(scaleRefTvl, 1), model.scale_beta), model.scale_min, model.scale_max));
+  // The scale exponent is family-conditional (nested-selected): bridge escrow deflates
+  // hardest with size, staking principal softest, businesses in between.
+  const fam = categoryFamily(p.category ?? 'Uncategorised');
+  const beta = fam === 'staking' ? model.scale_beta_staking : fam === 'bridge' ? model.scale_beta_bridge : model.scale_beta;
+  const scaleMult = round4(clamp(Math.pow(effTvl / Math.max(scaleRefTvl, 1), beta), model.scale_min, model.scale_max));
   const scaled = (m: number): number => round4(clamp(m * scaleMult, model.peer_mult_min, model.peer_mult_max));
   // Price is TVL x peer multiple x scale, tilted by bounded growth and survival factors and
   // centred by the snapshot's own leave-one-out calibration (see header); breadth is reported
@@ -583,7 +628,7 @@ export function expectedValue(p: SnapshotProtocol, score: Score, capital: number
 }
 
 /** The ranked board: the watchlist union every eligible pre-token protocol, strongest first. */
-export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL, scaleRefTvl: number = 1, calib: number = 1): { board: BoardRow[]; rows: RadarRow[] } {
+export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: number, model: ModelConstants = MODEL, scaleRefTvl: number = 1, calib: number = 1, tvlTerciles: { t1: number; t2: number } = { t1: 0, t2: 0 }): { board: BoardRow[]; rows: RadarRow[] } {
   const watchlist = new Set(snapshot.watchlist);
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const chosen = new Map<string, SnapshotProtocol>();
@@ -594,7 +639,7 @@ export function buildBoard(snapshot: Snapshot, peers: PeerStats[], globalMult: n
   for (const p of snapshot.protocols) if (isEligible(p)) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const score = scoreProtocol(p, snapshot, peers, globalMult, model, scaleRefTvl, calib);
+    const score = scoreProtocol(p, snapshot, peers, globalMult, model, scaleRefTvl, calib, tvlTerciles);
     const plan = farmPlan(p, score.age_days);
     const ev = expectedValue(p, score, plan.capital, plan.gasTotal, model);
     return { p, score, plan, ev };
@@ -685,7 +730,7 @@ export function liveRows(snapshot: Snapshot): PeerRow[] {
 
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
-  const { peers, globalMult, scaleRefTvl } = peerStats(snapshot, model);
+  const { peers, globalMult, scaleRefTvl, tvlTerciles } = peerStats(snapshot, model);
   // Self-calibration: reprice every pricing peer leave-one-out (its own stats rebuilt without
   // it, family priors and scale included, calibration itself excluded) and centre on the
   // median ratio. The factor is a pure function of the snapshot, so two runs calibrate
@@ -694,11 +739,11 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const ratios = pricing.map((p) => {
     const sub: Snapshot = { ...snapshot, protocols: snapshot.protocols.filter((q) => q.slug !== p.slug) };
     const st = peerStats(sub, model);
-    const s = scoreProtocol(p, sub, st.peers, st.globalMult, model, st.scaleRefTvl, 1);
+    const s = scoreProtocol(p, sub, st.peers, st.globalMult, model, st.scaleRefTvl, 1, st.tvlTerciles);
     return s.implied / p.mcap_usd!;
   }).sort((a, b) => a - b);
   const calib = ratios.length > 0 ? round4(clamp(1 / percentile(ratios, 0.5), model.calib_min, model.calib_max)) : 1;
-  const { board, rows } = buildBoard(snapshot, peers, globalMult, model, scaleRefTvl, calib);
+  const { board, rows } = buildBoard(snapshot, peers, globalMult, model, scaleRefTvl, calib, tvlTerciles);
   const live = liveRows(snapshot);
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -711,6 +756,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     launched_size: live.length,
     global_mult: globalMult,
     scale_ref_tvl: scaleRefTvl,
+    tvl_terciles: tvlTerciles,
     calib,
     peers,
     rows,
